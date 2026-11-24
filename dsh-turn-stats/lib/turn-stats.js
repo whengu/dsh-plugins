@@ -10,14 +10,21 @@
  * the browser keeps reading a projection value (`practices.md:38` — the Client
  * must not fold session events itself).
  *
- * v3 widens the window from one call to the last `RECENT_WINDOW` of them. v2
- * published a single call and each new one overwrote it, which fixed "the pills
- * don't move for hours" but replaced a number that was too smooth with one that
- * was as noisy as its smallest step (REQUIREMENTS §6.2 accepted that cost; §7
- * takes half of it back). The window is small on purpose: five calls is about
- * one Turn's worth of steps (measured median 9 steps per Turn, README §「作用」),
- * enough to damp a single short step without smearing a slow call over a long
- * stretch of fast ones.
+ * v3 widened the window from one call to a window of them. v2 had published a
+ * single call and let each new one overwrite it, which fixed "the pills don't
+ * move for hours" but replaced a number that was too smooth with one that was as
+ * noisy as its smallest step (REQUIREMENTS §6.2 accepted that cost; §7 took half
+ * of it back). v3 chose five because five calls is about one Turn's worth of
+ * steps (measured median 9 steps per Turn, README §「作用」) — enough to damp a
+ * single short step without smearing a slow call over a long stretch of fast
+ * ones.
+ *
+ * v4 keeps that as the DEFAULT and hands the choice to the reader: the fold now
+ * retains `RECENT_WINDOW` calls and publishes an aggregate per `WINDOW_PRESETS`
+ * entry, and the browser picks a key. The displayed default is still five, so a
+ * reader who never touches the control sees the figures 0.3.0 showed. The fold
+ * still owns every sum — widening the retained window is what lets a pick be
+ * instant, not what moves the maths to the Client.
  *
  * Measurement rules are copied field for field from the host's own fold
  * (`dsh-session-stats/lib/types/projection.js`) so the two views of the same
@@ -59,8 +66,8 @@
  * nothing: the previous window stays on screen rather than a fabricated zero or
  * an empty pill.
  *
- * `turnStatsView` returns `state.totals`, a value the fold built, and that is a
- * constraint rather than a style choice. The registry gates its feed in two
+ * `turnStatsView` returns `state.published`, a value the fold built, and that is
+ * a constraint rather than a style choice. The registry gates its feed in two
  * steps: it recomputes the view only when the *state* reference changed
  * (`!Object.is(next, previousState)`) and pushes only when the *view* reference
  * then changed (`!Object.is(views[0], views[1])`) —
@@ -68,8 +75,11 @@
  * `assistant/attempt` and `step/end` all change the state (the open boundary),
  * so a view built on the spot would hand the registry a fresh object every one
  * of those events and ship a full frame plus a client repaint per step, with the
- * numbers unchanged. Materialising the aggregate in the state makes those events
- * carry the same reference through, and the feed stays silent.
+ * numbers unchanged. Materialising the aggregates in the state makes those events
+ * carry the same reference through, and the feed stays silent. Since v4 that
+ * published object carries one aggregate per preset, so the per-frame cost is
+ * the presets, not the retained window: the raw `recent` entries never cross the
+ * wire.
  *
  * What this unit deliberately does not do: render a rate while a call is still
  * streaming. No committed event carries usage before settlement (`usage` arrives
@@ -89,23 +99,48 @@ import { z } from "zod";
 export const TURN_STATS_KEY = "turnStats";
 
 /**
- * How many settled calls the window keeps. The pills average over "the last N
- * calls, or fewer if the session has not produced N yet" — REQUIREMENTS §7.
- * Changing this changes the published figures, so it counts as a fold-rule
- * change and must come with a `TURN_STATS_STATE_VERSION` bump.
+ * How many settled calls the fold RETAINS. This is the ceiling of what the
+ * reader can ask for, not a displayed figure: the pills average over the
+ * `DEFAULT_WINDOW` or whichever `WINDOW_PRESETS` entry the reader picked, and
+ * picking is a browser-side action, so the fold has to keep the widest window
+ * anyone can pick. Widening it changes what a persisted row can hold, so it is a
+ * fold-rule change and comes with a `TURN_STATS_STATE_VERSION` bump.
  */
-export const RECENT_WINDOW = 5;
+export const RECENT_WINDOW = 20;
 
 /**
- * 3 — v3 replaced the single last call with a window of them, added the
- * time-to-first-token boundary the host fold keeps, and moved the published
- * figures from a derived object into `state.totals` so the change feed stays
+ * The window the pills show before the reader touches anything, and the window
+ * the wire's TOP-LEVEL fields describe (see `turnStatsPublishedSchema` for why
+ * those fields stay). Changing it moves the figures the pills show on a fresh
+ * page, so it is likewise a fold-rule change.
+ */
+export const DEFAULT_WINDOW = 5;
+
+/**
+ * The windows the reader can switch between on the page. Every entry must fit
+ * inside `RECENT_WINDOW` (a test pins it) because a preset the fold cannot
+ * fill would silently mean "the whole retained window" and read as a lie about
+ * its own sample size. The list is also the key set of the wire's `windows`
+ * map, so it is the contract the browser half is pinned against.
+ */
+export const WINDOW_PRESETS = [1, 3, 5, 10, 20];
+
+/**
+ * 4 — v4 widened the retained window to `RECENT_WINDOW`, published one aggregate
+ * per preset (`windows`), and replaced the v3 `totals` field with `published`,
+ * the object the wire actually carries. 3 — v3 replaced the single last call with
+ * a window of them, added the time-to-first-token boundary the host fold keeps,
+ * and moved the published figures into the state so the change feed stays
  * reference-stable. Bump whenever a state field or a fold rule changes: the
  * registry pulls a version-mismatched row's read floor back to seq 0
  * (`restoreFloor`, `dsh-session-projection/lib/index.js:346-354`), so the first
  * cold read of each session refolds its log rather than serving stale figures.
+ * That bump is not a formality: `restore()` parses a version-matching row with
+ * `stateSchema` and NO guard (`index.js:422-424`), so changing state fields
+ * without bumping does not read stale data, it throws inside the session's open
+ * path.
  */
-export const TURN_STATS_STATE_VERSION = 3;
+export const TURN_STATS_STATE_VERSION = 4;
 
 /** One settled model call's own contribution to the window. */
 export const turnStatCallSchema = z
@@ -127,25 +162,53 @@ export const turnStatCallSchema = z
   })
   .strict();
 
-/** The projection's client-facing shape: the window's sums, with its sample sizes. */
-export const turnStatsSchema = z
-  .object({
-    /** Calls in the window (1..`RECENT_WINDOW`); the pills do not show it. */
-    count: z.number().int().nonnegative(),
-    /** Sum of the window's decode wall time in ms. */
-    decodeMs: z.number().nonnegative(),
-    /** Sum of the window's output tokens, timed on those same windows. */
-    decodeTokens: z.number().nonnegative(),
-    /** Sum of the window's cache-read input tokens. */
-    cacheReadTokens: z.number().nonnegative(),
-    /** Sum of the window's billed input: the three disjoint prompt buckets. */
-    billedInputTokens: z.number().nonnegative(),
-    /** Sum of the measurable calls' time to first token in ms. */
-    ttftMs: z.number().nonnegative(),
-    /** How many calls in the window have a `ttftMs` — may be below `count`. */
-    ttftSteps: z.number().int().nonnegative(),
-  })
+/**
+ * The sums of one window of settled calls. Plain sums so a reader can divide
+ * them itself and get exactly what the fold computed — no percentage is ever
+ * published, because a percentage cannot be re-windowed.
+ */
+const callAggregateShape = {
+  /** Calls in this window (1..`RECENT_WINDOW`); the pills show it in the dialog. */
+  count: z.number().int().nonnegative(),
+  /** Sum of the window's decode wall time in ms. */
+  decodeMs: z.number().nonnegative(),
+  /** Sum of the window's output tokens, timed on those same windows. */
+  decodeTokens: z.number().nonnegative(),
+  /** Sum of the window's cache-read input tokens. */
+  cacheReadTokens: z.number().nonnegative(),
+  /** Sum of the window's billed input: the three disjoint prompt buckets. */
+  billedInputTokens: z.number().nonnegative(),
+  /** Sum of the measurable calls' time to first token in ms. */
+  ttftMs: z.number().nonnegative(),
+  /** How many calls in the window have a `ttftMs` — may be below `count`. */
+  ttftSteps: z.number().int().nonnegative(),
+};
+
+/** One window's sums; also one entry of the wire's `windows` map. */
+export const turnStatsSchema = z.object(callAggregateShape).strict();
+
+/**
+ * One aggregate per switchable window, keyed by the preset as a string (JSON
+ * object keys are strings, and the browser looks its current preset up in this
+ * map by `String(n)` — the only arithmetic the Client performs).
+ */
+export const turnStatsWindowsSchema = z
+  .object(Object.fromEntries(WINDOW_PRESETS.map((size) => [String(size), turnStatsSchema])))
   .strict();
+
+/**
+ * The projection's client-facing shape.
+ *
+ * The seven top-level fields are `windows[String(DEFAULT_WINDOW)]` spelled out
+ * in place, and they are here for one reason: the Host half and the browser half
+ * can be running different code generations for a short, normal stretch — the
+ * package is replaced while the page still holds the previous bundle, or the
+ * page is refreshed against a Host that has not reloaded its module yet. With the
+ * default window's sums still at the top level, both directions of that mismatch
+ * degrade to what 0.3.0 showed. With only a `windows` map, an old Client reading
+ * a new Host would find `decodeMs` absent and BOTH pills would vanish.
+ */
+export const turnStatsPublishedSchema = z.object({ ...callAggregateShape, windows: turnStatsWindowsSchema }).strict();
 
 /** The request boundary a call has not settled into yet, per the host's fold. */
 export const openStepSchema = z
@@ -159,13 +222,18 @@ export const openStepSchema = z
   })
   .strict();
 
-/** Fold state: the window, the aggregate built from it, and the open boundary. */
+/** Fold state: the window, what it publishes, and the open boundary. */
 export const turnStatsStateSchema = z
   .object({
     /** Most recent first? No — oldest first, newest appended last, capped. */
     recent: z.array(turnStatCallSchema).max(RECENT_WINDOW),
-    /** Built from `recent` by the fold; null only while the window is empty. */
-    totals: turnStatsSchema.nullable(),
+    /**
+     * Built from `recent` by the fold at append time; null only while the window
+     * is empty. It is persisted rather than derived in `view()` for the reason at
+     * the top of this module: the view has to hand back the SAME reference for
+     * events that changed no figure.
+     */
+    published: turnStatsPublishedSchema.nullable(),
     openStep: openStepSchema.nullable(),
   })
   .strict();
@@ -197,10 +265,11 @@ function firstTokenOf(stream) {
 }
 
 /**
- * The window's sums. Rebuilt whole from at most `RECENT_WINDOW` entries on every
- * append instead of being adjusted incrementally: the arithmetic is trivial, the
- * result cannot drift from the entries it summarises, and a restore that refolds
- * a log from seq 0 lands on the same figures as one that resumed from a row.
+ * The sums of one window. Rebuilt whole from at most `RECENT_WINDOW` entries on
+ * every append instead of being adjusted incrementally: the arithmetic is trivial,
+ * the result cannot drift from the entries it summarises, and a restore that
+ * refolds a log from seq 0 lands on the same figures as one that resumed from a
+ * row.
  * @param {Array<import('./turn-stats.js').z.infer<typeof turnStatCallSchema>>} calls
  * @returns {import('./turn-stats.js').z.infer<typeof turnStatsSchema> | null}
  */
@@ -228,9 +297,36 @@ function sumWindow(calls) {
   return totals;
 }
 
+/**
+ * Everything the reader can currently be shown, for every preset at once.
+ *
+ * Publishing all of them is what keeps the arithmetic on the Host: the browser
+ * picks a key instead of summing (`practices.md:38` — the value reaches the
+ * Client already computed), and a preset switch costs no round trip and no
+ * refold. Each preset sums its own `slice(-size)`, so a session that has settled
+ * fewer calls than the preset simply reports the calls it has — the "不足 N 次按
+ * 实际次数" rule is `count` being smaller, which the dialog shows.
+ *
+ * @param {Array<import('./turn-stats.js').z.infer<typeof turnStatCallSchema>>} calls
+ * @returns {import('./turn-stats.js').z.infer<typeof turnStatsPublishedSchema> | null}
+ */
+function publishWindow(calls) {
+  const windows = {};
+  for (const size of WINDOW_PRESETS) {
+    const sums = sumWindow(calls.slice(-size));
+    // `calls` is non-empty in every caller below, so a preset always has a
+    // sample; the guard keeps a future caller from publishing `null` into a
+    // field the wire schema declares non-null.
+    if (sums === null) return null;
+    windows[String(size)] = sums;
+  }
+  const displayed = windows[String(DEFAULT_WINDOW)];
+  return { ...displayed, windows };
+}
+
 /** @returns {import('./turn-stats.js').z.infer<typeof turnStatsStateSchema>} */
 export function initialTurnStatsState() {
-  return { recent: [], totals: null, openStep: null };
+  return { recent: [], published: null, openStep: null };
 }
 
 /**
@@ -321,7 +417,7 @@ export function applyTurnStatsEvent(state, event) {
           ? state.recent
           : state.recent.filter((entry) => !(entry.turn === call.turn && entry.step === call.step));
       const recent = [...kept, call].slice(-RECENT_WINDOW);
-      return { recent, totals: sumWindow(recent), openStep: null };
+      return { recent, published: publishWindow(recent), openStep: null };
     }
 
     case "step/end": {
@@ -337,7 +433,8 @@ export function applyTurnStatsEvent(state, event) {
 }
 
 /**
- * The wire view: the window's sums, or `null` before the first settled call.
+ * The wire view: every switchable window's sums, or `null` before the first
+ * settled call.
  *
  * It hands back the object the fold built — never a freshly built one — for the
  * reason documented at the top of this module: the registry compares views by
@@ -353,10 +450,10 @@ export function applyTurnStatsEvent(state, event) {
  * `view: (state) => … : null` (`dsh-experimental-client-ui-forge/lib/index.js:947-950`).
  *
  * @param {import('./turn-stats.js').z.infer<typeof turnStatsStateSchema>} state
- * @returns {import('./turn-stats.js').z.infer<typeof turnStatsSchema> | null}
+ * @returns {import('./turn-stats.js').z.infer<typeof turnStatsPublishedSchema> | null}
  */
 export function turnStatsView(state) {
-  return state.totals;
+  return state.published;
 }
 
 /** The `turnStats` unit registered on `ctx.sessionProjections`. */
@@ -369,7 +466,7 @@ export const turnStatsProjectionDefinition = {
   wire: {
     // Nullable because the view is null before the first settled call; see
     // `turnStatsView` for why an absent value is not an option here.
-    viewSchema: turnStatsSchema.nullable(),
+    viewSchema: turnStatsPublishedSchema.nullable(),
     view: turnStatsView,
     // Same as the host's `sessionStats`: these figures belong to one open
     // session, not to a list row, so they stay out of summary payloads.

@@ -41,7 +41,7 @@ push 被拒（`rejected (fetch first)`）不是意外，是并发改同一仓库
 | [dsh-ability-strip](dsh-ability-strip/) | host + client 双半边 | 0.16.3 | `web` profile **0.16.3**（2026-11-11 实测；此行曾长期停在 0.5.0） | [README](dsh-ability-strip/README.md) · [HANDOFF](dsh-ability-strip/HANDOFF.md) |
 | [dsh-subagent-wait-reminder](dsh-subagent-wait-reminder/) | 纯 host 半边 | 0.1.1 | `web` profile **0.1.1**（2026-11-11 实测；0.1.1 只加测试，`lib/index.js` 与 0.1.0 逐字节相同） | [README](dsh-subagent-wait-reminder/README.md) · [HANDOFF](dsh-subagent-wait-reminder/HANDOFF.md) |
 | [dsh-read-img](dsh-read-img/) | 纯 host 半边 | 0.1.6 | `web` profile **0.1.6**（2026-11-09 装入，模型配置沿用原 `tool-vision`；装完无需重启 Host，已实测生效） | [README](dsh-read-img/README.md) · [HANDOFF](dsh-read-img/HANDOFF.md) |
-| [dsh-turn-stats](dsh-turn-stats/) | host + client 双半边 | 0.3.0 | `web` profile **0.3.0**（2026-11-24 装入：口径改为最近 5 次调用平均 + 首 token 延迟，投影 `stateVersion` 2→3，包内新增 `locale/{en,zh}.json`。**未重启 Host 即已生效**——实测替换后 checkpoint 已写 `ver 3` + `{recent, totals, openStep}`；生效与否一律按这个判据现查，别照文档里的"必须重启"倒推） | [README](dsh-turn-stats/README.md) · [HANDOFF](dsh-turn-stats/HANDOFF.md) |
+| [dsh-turn-stats](dsh-turn-stats/) | host + client 双半边 | 0.4.1 | `web` profile **0.4.1**（0.4.1：档位入口从状态栏第三格挪回速率药丸（用户：状态栏空间不够），灰档自己解释原因。装没装上、生效没生效一律现查：`node scripts/verify-live.mjs dsh-turn-stats --session <会话 id>`，别照本文档任何描述倒推） | [README](dsh-turn-stats/README.md) · [HANDOFF](dsh-turn-stats/HANDOFF.md) |
 
 > 「已装版本」是**实测值**（读 `$DSH_HOME/profiles/<profile>/node_modules/<包名>/package.json`），不是推断。核对命令见 [INSTALL.md §11.5](INSTALL.md#115-升级)。**发版的那次改动要顺手把本表对应行一起改掉**——2026-11-11 一次性核对时发现三行里有两行停在旧版本，说明"记得改"靠不住。
 >

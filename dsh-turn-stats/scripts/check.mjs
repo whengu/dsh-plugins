@@ -81,16 +81,36 @@ const patchName = /name:\s*'([^']+)'/.exec(patch)?.[1];
 assert(patchName === manifest?.name, `patch 的 name (${patchName}) 与包名 (${manifest?.name}) 不一致`);
 assert(/id:\s*turn-stats/.test(patch), "patch 的 id 应为 turn-stats");
 
-// 4. The two load-bearing registration facts.
+// 4. The load-bearing registration facts.
 const client = text("lib/client.js");
 const registrations = [...client.matchAll(/ctx\.slots\.register\(\s*\{[\s\S]*?\},\s*([A-Za-z]+)\s*,?\s*\)/g)];
-assert(registrations.length === 2, `应有 2 处 slots.register，实为 ${registrations.length}`);
+assert(registrations.length === 2, `应有 2 处 slots.register（两颗药丸，档位窗挂在速率那颗上），实为 ${registrations.length}`);
 for (const match of registrations) {
   const options = match[0];
   assert(/priority:\s*SHADOW_PRIORITY/.test(options), `${match[1]} 的注册缺 priority：同 id 同 priority 会在注册时抛错，插件不激活`);
-  assert(/order:\s*\d/.test(options), `${match[1]} 的注册缺 order：位置由 order 决定`);
+  assert(/order:\s*-?\d/.test(options), `${match[1]} 的注册缺 order：位置由 order 决定`);
   assert(/locale:\s*NS/.test(options), `${match[1]} 的注册缺 locale，组件收不到 t`);
 }
+// The cell ids are the whole shadowing contract: reuse a shipped id and the entry
+// wins that cell, invent one and the entry sits in the dock beside the host's own
+// pills instead of replacing them. Both are pinned because a rename on either
+// side is silent at runtime.
+const registeredIds = [...client.matchAll(/id:\s*([A-Z_]+|"[^"]+"),/g)].map((match) => match[1]);
+for (const [constant, expected] of [
+  ["ACTIVITY_ID", '"activity"'],
+  ["USAGE_ID", '"usage"'],
+]) {
+  const value = new RegExp(`const ${constant} = ("[^"]+")`).exec(client)?.[1];
+  assert(value === expected, `${constant} 应为 ${expected}，实为 ${String(value)}：cell id 认错，药丸不会替换宿主的那颗`);
+  assert(registeredIds.includes(constant) || registeredIds.includes(expected), `${constant} 没有被任何一处 slots.register 使用`);
+}
+// Since 0.4.1 the window picker has no cell of its own (the reader said the dock
+// has no room): it hangs off the speed pill. Nothing in this repo can click it, so
+// the only defence against "the control silently vanished" is this pin — the pill
+// must still be handed a trigger, and the dialog must still be rendered.
+assert(/stat:\s*ACTIVITY_ID[\s\S]{0,400}?onTrigger:\s*dialog\.toggle/.test(client), "档位弹窗不再挂在速率药丸上：状态栏里没有任何入口可以切换窗口");
+assert(/dialog\.open[\s\S]{0,80}WindowPanel/.test(client), "WindowPanel 没有在药丸组件里渲染：弹窗打不开");
+assert(!/WINDOW_ID|WindowPill\b/.test(client), "还留着 0.4.0 的第三格残留（WINDOW_ID / WindowPill）");
 assert(!/require\(["']@deepseek-ai\//.test(client), "client.js 不得 require 任何 Harness 包（practices.md:35）");
 assert(!/require\(["'](?!react|react-dom)/.test(client.replace(/require\("react-dom"\)/g, "")), "client.js 的 require 面只能是 react / react-dom");
 assert(client.includes("window.__ModuleLoader__.load"), "client.js 必须是 lazy-CJS bundle 形态");
@@ -128,22 +148,64 @@ const zh = dictionaryKeys(client, "zh");
 const en = dictionaryKeys(client, "en");
 assert(zh.length >= 2 && en.length >= 2, `DICTIONARIES 解析不出文案键（zh=${zh.length}, en=${en.length}），check 需随结构更新`);
 assert(JSON.stringify(zh.slice().sort()) === JSON.stringify(en.slice().sort()), `zh/en 文案键集合不一致：zh=[${zh}] en=[${en}]`);
+// 6b. Every key the components actually ask for must exist in BOTH dictionaries.
+//     Balancing zh against en proves nothing about the call sites: a key that
+//     exists in neither still balances, and a typo at a call site prints the raw
+//     key on the page instead of failing here. The v4 `window.*` keys were exactly
+//     this hole — a hand-maintained list of "keys we remember adding" cannot cover
+//     keys added later, so the set is derived from the `t("…")` call sites and the
+//     floor assertion below catches the gate itself being hollowed out.
+const usedKeys = [...new Set([...client.matchAll(/\bt\(\s*"([\w.]+)"/g)].map((match) => match[1]))];
+assert(usedKeys.length >= 6, `只解析出 ${usedKeys.length} 个 t("…") 调用点，检查需随结构更新（不得静默放过）`);
+for (const key of usedKeys) {
+  assert(zh.includes(key), `组件里调用了 t("${key}")，zh 字典里没有这个键：页面上会直接印出键名`);
+  assert(en.includes(key), `组件里调用了 t("${key}")，en 字典里没有这个键：切英文会印出键名`);
+}
 for (const key of ["speed", "cacheHit", "duration.compactSeconds", "duration.compactMinutes"]) {
   assert(zh.includes(key), `缺少 ${key} 文案`);
 }
 
-// 7. The window size lives in the Host fold but is also spelled out for humans in
-//    `locale/<lang>.json`, and the two halves cannot import each other. A drift
-//    here is invisible at runtime: the pills would keep averaging over the Host's
-//    window while the inventory claimed a different one.
+// 7. The window constants live in the Host fold but are spelled out for humans in
+//    `locale/<lang>.json` and re-declared in the browser half, and none of the
+//    three files can import another. A drift here is invisible at runtime: the
+//    inventory would advertise one window while the pills averaged another, or
+//    the dialog would offer a preset the wire does not carry.
 //
 //    `locale/*.json` is ALSO the only place the plugin's inventory title and
 //    description come from — `readPluginMeta` reads `meta.title` / `meta.description`
 //    and rejects an empty or whitespace-only value with a diagnostic, falling back
 //    to `package.json` name/description when the file is absent. Checked here in
 //    the shape the host reads, not the shape we would like.
-const hostWindow = /export const RECENT_WINDOW = (\d+)/.exec(text("lib/turn-stats.js"))?.[1];
-assert(hostWindow !== undefined, "lib/turn-stats.js 里找不到 RECENT_WINDOW 常量，check 需随结构更新");
+const hostFold = text("lib/turn-stats.js");
+/** @returns {string | undefined} the literal of one numeric host constant. */
+const hostNumber = (name) => new RegExp(`export const ${name} = (\\d+)`).exec(hostFold)?.[1];
+const hostDefault = hostNumber("DEFAULT_WINDOW");
+const hostCap = hostNumber("RECENT_WINDOW");
+assert(hostDefault !== undefined, "lib/turn-stats.js 里找不到 DEFAULT_WINDOW 常量，check 需随结构更新");
+assert(hostCap !== undefined, "lib/turn-stats.js 里找不到 RECENT_WINDOW 常量，check 需随结构更新");
+
+/** @returns {number[]} the entries of a `NAME = [1, 2]` constant in `source`. */
+function presetsOf(source, sourceLabel) {
+  const literal = /WINDOW_PRESETS = \[([\d,\s]+)\]/.exec(source)?.[1];
+  assert(literal !== undefined, `${sourceLabel} 里解析不到 WINDOW_PRESETS，check 需随结构更新`);
+  return literal
+    .split(",")
+    .map((part) => Number(part.trim()))
+    .filter((part) => Number.isInteger(part));
+}
+const foldPresets = presetsOf(hostFold, "lib/turn-stats.js");
+assert(foldPresets.length > 0, "lib/turn-stats.js 的 WINDOW_PRESETS 是空的，页面上会没有一个可点的档位");
+assert(
+  JSON.stringify(presetsOf(client, "lib/client.js")) === JSON.stringify(foldPresets),
+  `两侧档位表不一致：宿主=[${foldPresets}] 客户端=[${presetsOf(client, "lib/client.js")}] → 页面上点了某个档位会读到 wire 里没有的键，两颗药丸直接消失`,
+);
+const clientDefault = /const DEFAULT_WINDOW = (\d+)/.exec(client)?.[1];
+assert(clientDefault === hostDefault, `默认窗口两侧不一致：宿主=${hostDefault} 客户端=${clientDefault}`);
+for (const size of foldPresets) {
+  assert(size <= Number(hostCap), `档位 ${size} 超过保留窗口 ${hostCap}：这一档的样本量是假的（用例里也有同一条，这里在打包前就拦住）`);
+}
+assert(foldPresets.includes(Number(hostDefault)), `默认窗口 ${hostDefault} 不在档位表 [${foldPresets}] 里，改回去就没有入口`);
+
 for (const locale of ["zh", "en"]) {
   const file = `locale/${locale}.json`;
   let meta;
@@ -163,10 +225,15 @@ for (const locale of ["zh", "en"]) {
   // tested and failed twice: a stale「最近 3 次调用」still passed because the
   // description elsewhere says「不足 5 次」, and a longer text can mention the
   // number for reasons that have nothing to do with the window size.
-  const phrase = new RegExp(`最近\\s*${hostWindow}\\s*次|last\\s+${hostWindow}\\s+(?:model\\s+)?calls`, "i");
+  const phrase = new RegExp(`最近\\s*${hostDefault}\\s*次|last\\s+${hostDefault}\\s+(?:model\\s+)?calls`, "i");
   for (const [field, value] of [["title", title], ["description", description]]) {
-    assert(phrase.test(value), `${file} 的 meta.${field} 没写「最近 ${hostWindow} 次 / last ${hostWindow} calls」，与宿主 RECENT_WINDOW 已漂移：${value}`);
+    assert(phrase.test(value), `${file} 的 meta.${field} 没写「最近 ${hostDefault} 次 / last ${hostDefault} calls」，与宿主 DEFAULT_WINDOW 已漂移：${value}`);
   }
+  // The ceiling is the other half of the promise: the inventory says the window
+  // is switchable, so it has to say how far, or a reader asks for 100 and finds
+  // the control refuses without ever having been told there is a limit.
+  const ceiling = new RegExp(`最多\\s*${hostCap}\\s*次|up to ${hostCap}`, "i");
+  assert(ceiling.test(description), `${file} 的 meta.description 没写「最多 ${hostCap} 次 / up to ${hostCap}」，与宿主 RECENT_WINDOW 已漂移：${description}`);
 }
 assert(
   !/(^|\n)\s*(?:"?title"?|"description")\s*:/.test(client.slice(client.indexOf("const DICTIONARIES"), client.indexOf("const DICTIONARIES") + 1200)),
@@ -187,4 +254,4 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`  ✗ ${problem}`);
   process.exit(1);
 }
-console.log(`check 通过：${LIB_FILES.length} 个 lib 文件语法正常；包契约、patch 契约、双注册参数、双语平衡、两侧投影 key 均一致。`);
+console.log(`check 通过：${LIB_FILES.length} 个 lib 文件语法正常；包契约、patch 契约、两处注册参数与 cell id、档位入口挂在速率药丸上、双语平衡、两侧投影 key 与档位常量、locale 窗口口径均一致。`);

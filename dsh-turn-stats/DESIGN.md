@@ -98,14 +98,18 @@ state = {
 ⚠️ **`priority: -1` 是必须的，不是可选的。** 自动分配负 priority 只对**动态包**生效（`client.js:432-435`、`:771` `--nextPriority`）；本插件与 `dsh-ability-strip` 一样是**安装型 Client 模块**，`SlotRegistry._register`（`dsh-client-ui-renderer/lib/client.js:1603`）**全程不碰 priority**。宿主两颗的 priority 是 0，不写就是同 id 同 priority → 注册器直接抛错、插件激活失败，报错原文 `list slot "…" already has an entry with id "…" — register at a different priority to shadow it (lowest renders)`。
 
 ```js
+// 与 lib/client.js 的 apply() 同形（0.4.1）：两处注册都在同一个 inject 回调里，
+// 回调返回的清理函数负责卸载（practices.md:36）。options 里没有 `inject` 字段。
 ctx.slots.inject("conversation.composer.dock", () => {
-  ctx.slots.register({ name: "conversation.composer.dock", id: "activity", order: 0, priority: -1, locale: NS, inject }, ActivityPill);
-  ctx.slots.register({ name: "conversation.composer.dock", id: "usage",    order: 1, priority: -1, locale: NS, inject }, UsagePill);
+  ctx.slots.register({ name: "conversation.composer.dock", id: "activity", order: 0, priority: SHADOW_PRIORITY, locale: NS }, ActivityPill);
+  ctx.slots.register({ name: "conversation.composer.dock", id: "usage", order: 1, priority: SHADOW_PRIORITY, locale: NS }, UsagePill);
 });
 ```
 
-- **位置与颗数天然不变**：同 cell、同 order，需求 2.3 自动满足；
-- **恒定渲染静态 plain pill**，不读 `performanceUsage`，不建 dialog → 需求 2.2（不要可点开详情卡）满足；
+**跨格位置只看 `order`，不看 `priority`**：渲染器排的是 `[...rows].sort((a, b) => a.order - b.order)`（`dsh-client-ui-renderer/lib/client.js:1218`，比较器里没有 priority）；`priority` 只在**同一个 cell 内**决定谁存活。0.4.0 曾据此自占一格（`order: -1` 排最左），0.4.1 撤销——本插件不再自占格，这条事实留着解释历史。
+
+- **位置与颗数**：`activity` / `usage` 两格是同 cell、同 order，需求 2.3 满足；0.4.0 另起的那一格已被用户以「不要再状态栏加东西 空间不够」否掉，撤销与代价记录在 §12.5 与 REQUIREMENTS §8.5；
+- **两颗药丸仍是宿主同款静态 plain pill**、不读 `performanceUsage` → 需求 2.2（不要可点开详情卡）满足。**0.4.1 的例外**：`activity` 那颗的内层元素是 `<button type="button">` 并带 `aria-haspopup="dialog"`，弹窗由它持有——仍是同一颗、同样式、同样宽度语义，不是新增卡片；`usage` 那颗逐字不变；
 - `useProjection("turnStats")` 无值 → `return null`，整颗不渲染（宿主 `UsagePill` 本来就这么做）；
 - 数字格式复刻宿主规则：tps ≥10 取整、<10 一位小数（`client.js:5881`）；命中率四舍五入将到 100 时自动补小数位（`client.js:8784`）。
 - **文案长度是预算**（用户 11-11 追加，REQUIREMENTS §6.4）：状态栏空间珍贵，药丸文字为 `{tps} tok/s` 与 `缓存 {percent}%`（en `Cache {percent}%`），比 v1 的「缓存命中」短两字。`tok/s` 保留是刻意的——单位一丢，同一个数在宿主和本插件就有了两种说法；而"这是缓存"由图标承载，不占字。`title` / `description` 不进状态栏，可以写全长，已改称「最近一次调用」。
@@ -116,9 +120,12 @@ ctx.slots.inject("conversation.composer.dock", () => {
 
 | 禁令 | 出处 | 本设计怎么守 |
 |---|---|---|
-| 不得 `require` 任何 Harness Client 包（组件抛错会 blanks 整个 slot entry） | `practices.md:35` | 图标内联 SVG、样式自己前缀、颜色只用 `--dsw-alias-*`；`require` 面收敛为 `react`/`react-dom` |
-| **客户端不得自己折会话事件，派生值必须由宿主 `wire.view` 下发** | `practices.md:38` | §3 的 `turnStats` 投影正为此设；客户端只 `useProjection` 读 |
-| 派生状态放 sessionProjections，**改语义要 bump `stateVersion`** | `practices.md:26-27` | fold 规则一变就 bump |
+| 不得 `require` 任何 Harness Client 包（组件抛错会 blanks 整个 slot entry） | `practices.md:35` | 图标内联 SVG、样式自己前缀、颜色只用 `--dsw-alias-*`；`require` 面收敛为 `react`/`react-dom`（0.4.0 起 `react-dom` 只为 `createPortal`，宿主自己的统计弹窗也用同一个） |
+| **客户端不得自己折会话事件，派生值必须由宿主 `wire.view` 下发** | `practices.md:38` | §3 的 `turnStats` 投影正为此设；客户端只 `useProjection` 读。**0.4.0 的窗口档位也不例外**：宿主把每个档位的和各算一份下发，客户端只做一次按键取值，不在浏览器里求和（取舍与实测代价见 REQUIREMENTS §8.1） |
+| 可调值放 `Config`，让用户在 `cordis.patch.yml` 里改 | `practices.md:22` | **有意偏离**：窗口档位按用户明文要求在页面上改、不持久化、不进 `Config`。理由与冲突原文见 REQUIREMENTS §8.2 |
+| 颜色只用主题 token，字面色仅限美术素材 | `practices.md:34` | 面板/药丸全部 `var(--dsw-alias-*)`。**这里曾有一次真违规**：v4 弹窗的 `box-shadow` 写了裸字面色 `rgba(0,0,0,.14)`，独立评审查出，已改成宿主 16 个客户端包同款写法 `var(--dsw-elevation-prominent)`（宿主 `.bRhRbq_panel` 就是这一条；token 由 `dsh-client-ui-theme` 注入，不在已安装 `.css` 里，所以别拿 grep CSS 的结果当反证） |
+| 不得在组件外写 DOM / 不得往 `document.body` 挂东西 | `practices.md:36`（该句在同一行末尾："…or append to `document.body`"） | **有意偏离**（仅弹窗）：`createPortal` 到 `document.body`。三条独立理由：① 宿主 `DialogPill` 就是这个做法；② `practices.md:35` 同时要求照抄用户依赖的行为"Modal focus 与 Escape 处理"，两条在此处冲突；③ **该 slot 自己的契约注释站在我们这边**——`slots.d.ts` 的 `conversation.composer.dock` 写着 *"Ambient entries below the composer card; **fixed overlays must portal to the document body** because the docked composer contains them."*。见 REQUIREMENTS §8.2 |
+| 派生状态放 sessionProjections，**改语义要 bump `stateVersion`** | `practices.md:26-27` | fold 规则一变就 bump。v4 这条是代码逼出来的必选项，两个不同的抛出/丢弃点要分清：`restore()` 里 `def.stateSchema.parse(row.val)` **没有** try/catch（`dsh-session-projection/lib/index.js:424`），所以"改了字段不 bump"是让会话打开路径直接抛，不是读到旧值；而零 I/O 的那一级 `viewCheckpoint()` 是**包了** try/catch 的（同文件 `:377-382`），坏行只会让那个 key 缺席。另有一条与 bump 无关的抛错在 `:423`（行被丢弃且 `baseSeq > 0`），别把三条混成一条 |
 | 不得自行 subscribe/rescan 绕过增量机制 | `practices.md:8-9` | 不订阅、不轮询 |
 | 不得在 patch 里重写宿主包那一条（matching override **替换整个 config**） | `host-plugin.md:3` | 本插件只 `insert` 自己的条目，绝不写 `ui-chat` 行 |
 
@@ -218,3 +225,58 @@ ctx.slots.inject("conversation.composer.dock", () => {
 | §2 速率一节 | "v2 只用后两条 [规则]，`step/start` 开边界与 `assistant/attempt` 补记都不再需要" | 两项都回来了，但**只服务 TTFT**：解码窗口仍用结算那次尝试自己的首 token（v2 规则不变），否则重试退避会被折进吞吐里 |
 | §7「明确不做」 | 未列 TTFT | TTFT 是"结算后可证"的量（开步时刻与首 token 时刻都已提交），不属于被否掉的"流式实时"。§7 对实时逐 token 的否定继续有效 |
 | §1 决定表「是否同时保留本轮累计」 | 不保留 | 结论不变，但理由要补一句：v3 的"窗口"就是新的求和范围，不是第二套口径，仍是单值 |
+
+## 12. v4 增量（0.4.0：窗口档位可在页面上切）
+
+需求依据 [REQUIREMENTS §8](REQUIREMENTS.md)；实现规划 [PLAN-v0.4.0.md](PLAN-v0.4.0.md)。本节只写**相对 v3 的架构变化**与被本轮推翻的本文结论。
+
+### 12.1 数据形状：一份和 → 每档一份和
+
+`RECENT_WINDOW` 的语义从"药丸按几条平均"改成"fold 保留几条原始调用"（= 可选上限 20），显示口径搬到 `DEFAULT_WINDOW` / `WINDOW_PRESETS`。线格式：
+
+```
+{ …7 标量…, windows: { "1": {…}, "3": {…}, "5": {…}, "10": {…}, "20": {…} } }
+```
+
+- **顶层那七个字段 = 默认档的和，逐字保留 0.3.0 的形状**，是有意的兼容垫：宿主半边与浏览器半边的代码代次会短暂不一致（包换好了、页面还是旧 bundle，或反过来）。加法格式下两个方向都只退化回 0.3.0 的显示；只有 `windows` 的话，旧客户端读新宿主会因 `decodeMs` 缺失而两颗一起消失。
+- `windows` 的键集合 = `WINDOW_PRESETS`，`viewSchema` 是 `.strict()` 的，所以多一个键和少一个键都过不了 schema（用例把两侧都钉住）。
+- 每档都是 `slice(-size)` 自己的和，会话不足该档时 `count` 就小——"不足 N 按实际次数"不是一个特殊分支，是同一个公式的自然结果。
+
+### 12.2 为什么引用稳定性在 v4 更要紧
+
+`published` 是 fold 在追加时建好、随 state 一起持久化的对象，`view` 只是把它交出去。v3 时"现算一个新对象"的代价是一份 7 标量；v4 若现算，代价随**档位个数**放大，而触发它的仍是那些不改数字的边界事件（`step/start` / `assistant/attempt` / `step/end`）。用例 `boundary-only events change the state but never the published view` 直接把这条钉住。
+
+### 12.3 交互：档位弹窗挂在速率药丸上（0.4.1 起）
+
+- **不新增 cell**。0.4.0 曾自占一格 `turn-stats-window`（`order: -1` 排最左），用户以「不要再状态栏加东西 空间不够!」否掉，0.4.1 撤销：弹窗由 `activity` 那颗持有，`Pill` 收到 `onTrigger` 时把内层元素渲染成 `<button type="button">` + `aria-haspopup="dialog"` / `aria-expanded`；收不到时与 0.4.0 逐字相同，所以 `usage` 那颗零影响。宽度上没有新增，代价见 REQUIREMENTS §8.5 的"让掉的三件事"表。
+- **窗口值不再常驻可见**：只在弹窗与那颗的常驻 `title`（「统计窗口：最近 N 次调用，点击修改」）里。连带让掉了 0.4.0 那枚标记兼作的**活性指示**。原来的"截断才给全文 tooltip"**没有**被牺牲：两者合成一条——未截断 `title` 只写动作，截断时变成 `完整读数｜动作`（宿主在同一颗上的做法是 `aria-label={text}` + `Tooltip disabled: open`，我们没有不可 require 的 Tooltip，用测量 + `title` 达到同一可观察契约）。
+- 弹窗列每档 + 该档真实样本量，选中项 `aria-current`；宿主算不出的档位 `disabled` **并自己说明原因**（`window.stale`：弹窗底部一句 + 每个灰行的 `title`）。这句是 0.4.1 补的：此前灰档什么都不说，用户在真界面上读成"只能选 5 次，其他根本无法选择 = 功能坏了"。机制照宿主 `DialogPill`：`createPortal(..., document.body)` + `role="dialog"` + Escape / 外部 `mousedown` 关闭。定位（`placePanel`）自己实现，因为宿主那两套（`useAnchoredPosition` / `useDismissOnOutsidePointer`）在不可 require 的 primitives 包里。
+- **弹窗逻辑的形状**：`useWindowDialog(visible)`（定位 / Escape / 外部 mousedown / 焦点进出 / 宿主组件不在了就关）+ `WindowPanel`（内容与档位表）。拆开的理由是宿主换了：0.4.0 里那个宿主是自家标记，现在是速率药丸，而速率药丸有两个早退点（没有可用读数就不渲染），"弹窗跟着宿主一起消失"这件事必须由 `visible` 参数表达，不能靠组件卸载。
+- Escape 处理三条硬约束（全部从本仓库 `dsh-ability-strip` 的在用实现搬来）：IME 组合中不响应；有 `[role="dialog"][aria-modal]` 在场时让位；捕获阶段 `stopPropagation`，**不让 Escape 顺带触发宿主自己的"打断本轮"**。焦点进面板、关闭回触发器，`wasOpen` 守卫保证首挂载不抢焦点。
+- **本插件不读 `performanceUsage`**：compact 下也要能改档位（用户 profile 实测就是 compact，藏起来等于需求失效）。代价是 compact 模式多出一个可点元素，与宿主在该模式下最小化的取向不同——这条是选择，不是遗漏。
+
+### 12.4 共享状态为什么在 `globalThis`
+
+两颗药丸是两个独立组件实例（0.4.1 起第三格已撤销），必须共用一个 N。模块作用域变量在"工厂被多次执行"的假设下会各持一份，于是两颗药丸会按两个不同窗口出数——**这是本插件唯一不能发生的错**（数字照样显示，只是它声称的样本量是假的）。所以状态挂在 `globalThis` 上本插件自己冠名的键，代价是一个全局名，收益是不依赖任何未复核的加载器行为。
+
+### 12.5 本文被 v4 推翻/改写的结论
+
+| 原文 | 现状 |
+|---|---|
+| §4「恒定渲染静态 plain pill，不读 `performanceUsage`，不建 dialog」 | 0.4.0 收窄为"那两颗不建、弹窗在第三格"；**0.4.1 再改**：第三格撤销，弹窗挂在 `activity` 那颗上，于是那颗确实是可点的（内层 `<button aria-haspopup="dialog">`，与宿主 `StatsPills` 在 detailed 模式下的做法同形）。仍然不读 `performanceUsage`（§12.3 末条）。`usage` 那颗一字未动 |
+| REQUIREMENTS §2.2「不要变成"详细模式"那种可点开的详情卡」 | 仍然成立：弹窗里只有档位单选与每档样本量，没有统计明细，宿主 `stats` 页签的详情卡没有被复制或替代 |
+| REQUIREMENTS §2.3「仍在现在这两颗药丸的位置，不新增第三颗，不移动」 | **0.4.1 起完全恢复效力**。0.4.0 曾以"窗口值必须常驻可见才谈得上静默回落可见"为代价新增一格，被用户以「不要再状态栏加东西 空间不够」否掉；撤销后两颗药丸的颗数、位置、外观一字未动，让掉的是常驻可见与活性指示（REQUIREMENTS §8.5 的代价表） |
+
+### 12.6 核查后落定的事实（定向核查，2026-11-24，逐条附出处）
+
+这几条是 v4 实现所依赖、但先前只凭读码印象的假设，现已逐条证实，复查方法一并记下：
+
+| 事实 | 出处 / 复查方法 |
+|---|---|
+| 客户端 `require("react-dom")` 能解析 | `dsh-client-modules/lib/client.js` 的解析顺序是 seed → loadCache → factories → throw，seed 来自 shell 的 `staticModules`（`dsh-web-frontend/dist/assets/index-*.js` 里 `"react-dom"` 在表内）。复查：`Select-String staticModules` 打前端 bundle。注意 `package.json` 里 react/react-dom **根本没声明**，解析不依赖声明 |
+| 同一个 projection key 被三个 entry 各自 `useProjection` 安全 | 用宿主真实 `ProjectionValueStore` 跑探针可复现：`faceOf` 三次同一对象、三方快照全等、退订中间那个后另两个继续收值、低 seq 帧不回退 |
+| dock 不会裁掉多余的一格（0.4.0 期为第三格测的，0.4.1 撤销第三格后结论仍适用于两颗） | dock 是 `display:flex` + `gap` + `max-width:100%`，**无 `overflow`、无 `flex-wrap`**（`dsh-client-ui-conversation/lib/client.js` 的 `*_dock` 规则），祖先链 `overflow` 全 visible；挤满时的表现是读数省略号（自家 anchor 是 `min-width:0`），不是裁切或换行。**窄视口 resize 未实测**，仍是未决项 |
+| 跨格顺序只看 `order` | 见 §4 末段：`dsh-client-ui-renderer/lib/client.js:1218` 的比较器里没有 priority |
+| 本插件的类名与 `data-composer-stat` 属性不与宿主样式互染 | 安装树内 `[data-composer-stat` 作为选择器 0 命中（只有两处写属性）；页面 CSSOM 穷举下 `dshTurnStats` 只命中自家规则 |
+| bump 后首次冷读的开销大头不是本插件的 fold | 本机最大会话（压缩 26.6 MB → 解压 90.4 MB / 33,514 行）：解压 564 ms、全量 fold 19.7 ms，三项合计 ≈1.35 s，fold 占约 1.5%。**这是下限**，宿主每行还要 `decodeRow` + 准入断言。复查方法见 PLAN §6；量之前注意 `.jsonl.zstd` 是**拼接帧容器**，整份喂流会抛 `ZSTD_error_prefix_unknown`，必须切帧后逐帧解 |
+| 半升级时宁可少一档也不换口径 | `shownWindow()`：宿主没下发每档的和时，标记显示默认档、弹窗里其余档位 `disabled`。原实现是"没有 map 就一律回落到顶层标量"，会让标记写着「近 20 次」而画的是 5 次的数——独立评审与定向核查**各自独立**指出，属真缺陷，已修 |

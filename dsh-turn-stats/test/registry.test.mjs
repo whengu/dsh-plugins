@@ -92,7 +92,10 @@ test("figures published through the wire equal the fold's own view", async () =>
   // The call has settled, so the wire already carries it — the Turn is still
   // running, and that has not delayed anything since 0.2.0.
   const midTurn = registry.snapshot(session, [TURN_STATS_KEY]).values[TURN_STATS_KEY];
-  assert.deepEqual(midTurn, {
+  // Top level = the default window's sums, i.e. the shape 0.3.0 published; v4
+  // adds the per-preset table next to it rather than in place of it.
+  const { windows, ...displayed } = midTurn;
+  assert.deepEqual(displayed, {
     count: 1,
     decodeMs: 1800,
     decodeTokens: 900,
@@ -101,6 +104,13 @@ test("figures published through the wire equal the fold's own view", async () =>
     ttftMs: 200,
     ttftSteps: 1,
   });
+  // One settled call is in the session, so every window says the same thing and
+  // says it is a sample of one — the reader can pick 20 and still be told 1.
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(windows).map(([size, sums]) => [size, sums.count])),
+    Object.fromEntries(Object.entries(windows).map(([size]) => [size, 1])),
+    "每个档位都要在，且都如实报告自己只有一条样本",
+  );
 
   publish({ type: "step/end", time: 3100, data: { turn: 1, step: 1 } });
   publish({ type: "turn/end", time: 3200, data: { turn: 1, reason: "success" } });

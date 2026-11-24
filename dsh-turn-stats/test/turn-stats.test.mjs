@@ -16,6 +16,8 @@ const {
   TURN_STATS_KEY,
   TURN_STATS_STATE_VERSION,
   RECENT_WINDOW,
+  DEFAULT_WINDOW,
+  WINDOW_PRESETS,
 } = await import("../lib/turn-stats.js");
 
 /** A compact stream record whose first token is at `time`. */
@@ -59,6 +61,20 @@ function timedCall(state, { turn = 1, step = 1, first, message, outputTokens = 1
   });
 }
 
+/**
+ * The seven fields the wire carries at its top level — the `DEFAULT_WINDOW`'s
+ * sums, i.e. what 0.3.0 published and what a Client half still on that build
+ * reads. Slicing them off here keeps every pre-v4 assertion below readable
+ * instead of repeating `view.windows["5"]` fifty times.
+ */
+const displayed = (view) => {
+  const { windows, ...rest } = view;
+  return rest;
+};
+
+/** One preset's sums out of the published bundle. */
+const win = (view, size) => view.windows[String(size)];
+
 test("nothing is published before the first call settles", () => {
   // A call in flight has produced committed events, just not the one carrying
   // its usage — the honest empty state is "show nothing", not "show 0".
@@ -69,7 +85,7 @@ test("nothing is published before the first call settles", () => {
 
 test("a settled call contributes its decode window, its buckets and no latency", () => {
   const view = turnStatsView(call(initialTurnStatsState(), { usage: { inputTokens: 100, outputTokens: 500 } }));
-  assert.deepEqual(view, {
+  assert.deepEqual(displayed(view), {
     count: 1,
     // first token 1000 → assistant/message 3000, exactly the host fold's rule.
     decodeMs: 2000,
@@ -118,7 +134,7 @@ test("time to first token is measured from the step's opening", () => {
   let state = stepStart(initialTurnStatsState(), { time: 1000 });
   state = call(state, { first: 1500, message: 3000, usage: { outputTokens: 300 } });
   const view = turnStatsView(state);
-  assert.deepEqual(view, {
+  assert.deepEqual(displayed(view), {
     count: 1,
     decodeMs: 1500,
     decodeTokens: 300,
@@ -145,7 +161,7 @@ test("a retried step keeps its own decode window and the step's original latency
   assert.equal(view.ttftMs, 600, "600ms of waiting from the opening, retry backoff included");
 });
 
-test("the window averages as a ratio of sums, never as an average of rates", async (t) => {
+test("every window averages as a ratio of sums, never as an average of rates", async (t) => {
   // A big fast call and a small slow one. Averaging the two percentages (or the
   // two speeds) would let the small call outvote the big one; the host weights
   // by tokens, and so must this fold (DESIGN §2).
@@ -170,6 +186,24 @@ test("the window averages as a ratio of sums, never as an average of rates", asy
     assert.equal(totals.billedInputTokens, 11_000, "the denominators are added, not the percentages averaged");
     assert.ok(Math.abs(totals.cacheReadTokens / totals.billedInputTokens - 0.0819) < 1e-4);
   });
+
+  await t.test("and on every published window, not just the displayed one", () => {
+    // The reader can pick any preset, so the rule has to hold in each of them;
+    // this is the arithmetic the Client used to be tempted into doing itself.
+    // The two calls are 1000 tokens in 1 s and 12 tokens in 6 s, so the smallest
+    // window shows the small slow call ALONE — if the sums were computed once and
+    // copied between windows, this is where it would show.
+    const single = win(view, 1);
+    assert.equal(single.count, 1);
+    assert.equal(single.decodeTokens, 12);
+    assert.equal(single.decodeMs, 6000, "one call's own decode window, not the pair's");
+    for (const size of WINDOW_PRESETS.filter((n) => n >= 2)) {
+      const sums = win(view, size);
+      assert.equal(sums.count, 2, `窗口 ${size} 只有两条可算`);
+      assert.equal(sums.decodeTokens, 1012);
+      assert.equal(sums.decodeMs, 7000);
+    }
+  });
 });
 
 test(`the window keeps the last ${RECENT_WINDOW} calls and drops the oldest`, () => {
@@ -180,17 +214,65 @@ test(`the window keeps the last ${RECENT_WINDOW} calls and drops the oldest`, ()
     state = timedCall(state, { step, first: step * 1000, message: step * 1000 + 1000, outputTokens: 100 });
   }
   const view = turnStatsView(state);
-  assert.equal(view.count, RECENT_WINDOW);
-  assert.equal(view.decodeTokens, 100 * RECENT_WINDOW, "the evicted call's 100,000 tokens are gone");
+  assert.equal(state.recent.length, RECENT_WINDOW);
+  assert.equal(win(view, RECENT_WINDOW).count, RECENT_WINDOW);
+  assert.equal(win(view, RECENT_WINDOW).decodeTokens, 100 * RECENT_WINDOW, "the evicted call's 100,000 tokens are gone");
   assert.equal(state.recent[0].step, 2, "the oldest surviving call is the second one");
   assert.equal(state.recent.at(-1).step, RECENT_WINDOW + 1);
+});
+
+test("every preset is published, each as the sums of its own slice", () => {
+  // Twelve settled calls: presets at 1 and 3 sit below the count, 5 sits in the
+  // middle of the retained window, and any preset above 12 must report 12 rather
+  // than inventing the calls that were never made.
+  let state = initialTurnStatsState();
+  for (let step = 1; step <= 12; step += 1) {
+    state = timedCall(state, { step, first: step * 1000, message: step * 1000 + 1000, outputTokens: 10 * step });
+  }
+  const view = turnStatsView(state);
+
+  assert.deepEqual(
+    Object.keys(view.windows).map(Number).sort((a, b) => a - b),
+    WINDOW_PRESETS.slice().sort((a, b) => a - b),
+    "发布的窗口键集合必须正好是档位表：多一个是没人算过的口径，少一个是页面上点了没反应",
+  );
+  for (const size of WINDOW_PRESETS) {
+    const sums = win(view, size);
+    const expected = Math.min(size, 12);
+    assert.equal(sums.count, expected, `窗口 ${size} 的样本量是 ${sums.count}`);
+    // The calls were 10·1, 10·2 … tokens each, so the expected sum is exact.
+    assert.equal(sums.decodeTokens, 10 * ((12 - expected + 1 + 12) * expected) / 2, `窗口 ${size} 只加它自己那几条`);
+    assert.equal(sums.decodeMs, 1000 * expected, "每条贡献自己的 1 秒解码窗");
+  }
+});
+
+test("the published top level is the default window, spelled out", () => {
+  // The compatibility pad: a Client half still on 0.3.0 reads these seven fields
+  // and must get exactly what 0.3.0 would have shown it.
+  let state = initialTurnStatsState();
+  for (let step = 1; step <= 8; step += 1) {
+    state = timedCall(state, { step, first: step * 1000, message: step * 1000 + 1000, outputTokens: 100 });
+  }
+  const view = turnStatsView(state);
+  assert.deepEqual(displayed(view), win(view, DEFAULT_WINDOW));
+  assert.equal(win(view, DEFAULT_WINDOW).count, DEFAULT_WINDOW);
+});
+
+test("a preset the fold cannot be asked for is not offered", () => {
+  // If a preset exceeded the retained window it would silently mean "whatever is
+  // left", i.e. a label claiming 20 calls over a sample of 10. The constant list
+  // and the cap are therefore one contract, pinned here rather than in prose.
+  for (const size of WINDOW_PRESETS) {
+    assert.ok(size <= RECENT_WINDOW, `档位 ${size} 超出保留窗口 ${RECENT_WINDOW}，这个口径是假的`);
+  }
+  assert.ok(WINDOW_PRESETS.includes(DEFAULT_WINDOW), "默认值必须能在页面上被选回来");
 });
 
 test("fewer calls than the window size averages over what actually happened", () => {
   let state = timedCall(initialTurnStatsState(), { step: 1, first: 0, message: 1000, outputTokens: 100 });
   state = timedCall(state, { step: 2, first: 1000, message: 3000, outputTokens: 200 });
   const view = turnStatsView(state);
-  assert.equal(view.count, 2, "the pill says nothing about 5; the sample is 2");
+  assert.equal(displayed(view).count, 2, "the pill says nothing about 5; the sample is 2");
   assert.equal(view.decodeTokens, 300);
   assert.equal(view.decodeMs, 3000);
 });
@@ -229,6 +311,7 @@ test("a duplicate settlement for the same step replaces instead of double-counti
   state = call(state, { step: 3, first: 1000, message: 2000, usage });
   const view = turnStatsView(state);
   assert.equal(view.count, 1, "the host appends one message per step; a defensive duplicate must not accrue twice");
+  assert.equal(win(view, 1).count, 1, "and no published window counts it twice either");
   assert.equal(view.decodeTokens, 100);
 });
 
@@ -279,7 +362,9 @@ test("boundary-only events change the state but never the published view", () =>
   // The registry recomputes a view only for a changed state and then pushes only
   // for a changed view reference (`dsh-session-projection/lib/index.js:557-567`),
   // so `turnStatsView` handing back a fresh object here would ship a full frame
-  // plus a client repaint for every step opened, retried and closed.
+  // plus a client repaint for every step opened, retried and closed — and since
+  // v4 that object is a whole window table, so the waste would scale with the
+  // presets, not with the settled calls.
   const settled = call(initialTurnStatsState(), { usage: { inputTokens: 100, outputTokens: 500 } });
   const published = turnStatsView(settled);
   const opened = stepStart(settled, { turn: 2, step: 1, time: 9000 });
@@ -319,7 +404,7 @@ test("malformed log rows are ignored rather than folded into NaN", () => {
     message: 2000,
     usage: { inputTokens: -5, outputTokens: 42, cacheReadTokens: Number.POSITIVE_INFINITY },
   });
-  assert.deepEqual(turnStatsView(sloppy), {
+  assert.deepEqual(displayed(turnStatsView(sloppy)), {
     count: 1,
     decodeMs: 1000,
     decodeTokens: 42,
@@ -352,12 +437,13 @@ test("folding a log twice yields the same figures (a restore re-fold, not a delt
 
 test("the projection unit keeps its key, version and empty-state view contract", () => {
   assert.equal(turnStatsProjectionDefinition.key, TURN_STATS_KEY);
-  // Pinned, not `typeof === "number"`: v3 changed the persisted state and the
-  // fold rule, so a checkpoint written by 0.2.x must be recognised as stale and
-  // discarded rather than read as if it were current.
-  assert.equal(TURN_STATS_STATE_VERSION, 3);
-  assert.equal(turnStatsProjectionDefinition.stateVersion, 3);
-  assert.deepEqual(turnStatsProjectionDefinition.init(), { recent: [], totals: null, openStep: null });
+  // Pinned, not `typeof === "number"`: every version below changed the persisted
+  // state, so a checkpoint written by an older build must be recognised as stale
+  // and discarded rather than read as if it were current. v4 in particular added
+  // `windows` and renamed `totals`, and `stateSchema` is `.strict()`.
+  assert.equal(TURN_STATS_STATE_VERSION, 4);
+  assert.equal(turnStatsProjectionDefinition.stateVersion, 4);
+  assert.deepEqual(turnStatsProjectionDefinition.init(), { recent: [], published: null, openStep: null });
   assert.equal(turnStatsProjectionDefinition.wire.view(turnStatsProjectionDefinition.init()), null);
   assert.equal(turnStatsProjectionDefinition.wire.summary, false);
   assert.equal(turnStatsProjectionDefinition.apply, applyTurnStatsEvent);
@@ -386,6 +472,9 @@ test("the wire view always satisfies its own viewSchema, including while empty",
       step: 1,
       first: 5000,
     }),
+    // One settled call: every preset must then be publishing the SAME single-call
+    // sums, which is the case where a missing key would otherwise slip through.
+    timedCall(initialTurnStatsState(), { step: 1, first: 0, message: 500, outputTokens: 5 }),
     // A window that has been through eviction.
     full,
   ];
@@ -398,32 +487,44 @@ test("the wire view always satisfies its own viewSchema, including while empty",
 test("both schemas are the boundaries they claim to be", () => {
   const { stateSchema, wire } = turnStatsProjectionDefinition;
   const folded = call(initialTurnStatsState(), { usage: { inputTokens: 100, outputTokens: 500 } });
+  const view = turnStatsView(folded);
   // The state schema guards persisted rows…
   assert.equal(stateSchema.safeParse(folded).success, true);
-  assert.equal(stateSchema.safeParse(turnStatsView(folded)).success, false, "a bare aggregate is not a state");
+  assert.equal(stateSchema.safeParse(view).success, false, "a bare aggregate is not a state");
   assert.equal(stateSchema.safeParse({ ...folded, extra: 1 }).success, false, "a field a newer build wrote is rejected, not read silently");
   // …and specifically must NOT accept the shapes earlier generations persisted.
-  // Reading a 0.2.x row as v3 state would publish a single call's figures from a
-  // field the v3 fold no longer maintains.
-  assert.equal(stateSchema.safeParse({ last: turnStatsView(folded) }).success, false, "a 0.2.x checkpoint must not parse as v3 state");
+  // Reading a 0.2.x or 0.3.x row as v4 state would publish figures from a field
+  // the v4 fold no longer maintains — and because `restore()` parses a
+  // version-matching row without a guard, accepting it is worse than rejecting it.
+  assert.equal(stateSchema.safeParse({ last: view }).success, false, "a 0.2.x checkpoint must not parse as v4 state");
   assert.equal(
-    stateSchema.safeParse({ recent: [], totals: null, openStep: null, last: null }).success,
+    stateSchema.safeParse({ recent: folded.recent, totals: view, openStep: null }).success,
     false,
-    "a hybrid row is not a v3 state either",
+    "a 0.3.x row (its aggregate field was `totals`) is not a v4 state either",
+  );
+  assert.equal(
+    stateSchema.safeParse({ recent: [], published: null, openStep: null, totals: null }).success,
+    false,
+    "a hybrid row is not a v4 state either",
   );
   // A row claiming a longer window than the fold can produce is corrupt, not big.
   const entry = folded.recent[0];
   assert.equal(
     stateSchema.safeParse({
       recent: Array.from({ length: RECENT_WINDOW + 1 }, () => ({ ...entry })),
-      totals: turnStatsView(folded),
+      published: view,
       openStep: null,
     }).success,
     false,
     "recent is capped at the window size on the way in as well as on the way out",
   );
-  // The view schema guards the wire: exactly the published figures, nothing else.
-  assert.equal(wire.viewSchema.safeParse(turnStatsView(folded)).success, true);
-  assert.equal(wire.viewSchema.safeParse({ ...turnStatsView(folded), turn: 1 }).success, false, "a per-call field must not leak onto the wire");
+  // The view schema guards the wire: the published windows and nothing else.
+  assert.equal(wire.viewSchema.safeParse(view).success, true);
+  assert.equal(wire.viewSchema.safeParse({ ...view, turn: 1 }).success, false, "a per-call field must not leak onto the wire");
+  assert.equal(
+    wire.viewSchema.safeParse({ ...view, windows: { ...view.windows, "7": win(view, 1) } }).success,
+    false,
+    "a window the preset list does not offer must not reach the Client either",
+  );
   assert.equal(wire.viewSchema.safeParse(null).success, true, "the empty window is a published value, not an absent one");
 });
