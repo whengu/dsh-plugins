@@ -52,6 +52,10 @@
  * they came from — each carry a literal fallback (13px / 0px). Dropping them
  * would satisfy the letter of practices.md:34 and change how the pill looks.
  *
+ * Horizontal spacing is intentionally tighter than the shipped pill: 4px side
+ * padding and 4px icon/text separation, as requested for this status bar. The
+ * vertical padding and glyph size stay unchanged, so the row keeps its height.
+ *
  * Lazy-CJS bundle form: executing this script only registers the factory; every
  * module-body side effect lives inside it.
  */
@@ -107,7 +111,7 @@ window.__ModuleLoader__.load({
 		 * literal values appear only as fallbacks, so a renamed token degrades the
 		 * look and never the behaviour.
 		 */
-		const CSS = ".dshTurnStats-anchor{min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));display:inline-flex}.dshTurnStats-pill{box-sizing:border-box;border-radius:var(--dsw-radius-sm);max-width:100%;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;background:0 0;border:none;align-items:center;gap:6px;padding:1px 8px;display:inline-flex}.dshTurnStats-pill svg{flex:none;width:14px;height:14px}.dshTurnStats-label{text-overflow:ellipsis;min-width:0;overflow:hidden}.dshTurnStats-sep{color:var(--dsw-alias-separator-primary);margin:0 6px}.dshTurnStats-trigger{cursor:pointer}.dshTurnStats-trigger[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}@media (hover:hover){.dshTurnStats-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}}.dshTurnStats-panel{box-sizing:border-box;z-index:1100;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l3,rgba(0,0,0,.12));box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-secondary);cursor:default;outline:none;flex-direction:column;gap:2px;padding:8px;font-size:12px;line-height:18px;display:flex;position:fixed;overflow:hidden auto}.dshTurnStats-title{color:var(--dsw-alias-label-primary);padding:2px 8px 4px;font-weight:500}.dshTurnStats-option{border-radius:var(--dsw-radius-sm);color:inherit;text-align:start;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;background:0 0;border:none;cursor:pointer;justify-content:space-between;gap:14px;padding:4px 8px;display:flex}.dshTurnStats-option[aria-current=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}@media (hover:hover){.dshTurnStats-option:hover{background:var(--dsw-alias-interactive-bg-hover)}}.dshTurnStats-option[disabled]{opacity:.45;cursor:default}.dshTurnStats-hint{color:var(--dsw-alias-label-tertiary);white-space:normal;padding:4px 8px 2px}";
+		const CSS = ".dshTurnStats-anchor{min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));display:inline-flex}.dshTurnStats-pill{box-sizing:border-box;border-radius:var(--dsw-radius-sm);max-width:100%;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;background:0 0;border:none;align-items:center;gap:4px;padding:1px 4px;display:inline-flex}.dshTurnStats-pill svg{flex:none;width:14px;height:14px}.dshTurnStats-label{text-overflow:ellipsis;min-width:0;overflow:hidden}.dshTurnStats-sep{color:var(--dsw-alias-separator-primary);margin:0 4px}.dshTurnStats-trigger{cursor:pointer}.dshTurnStats-trigger[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}@media (hover:hover){.dshTurnStats-trigger:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}}.dshTurnStats-panel{box-sizing:border-box;z-index:1100;border-radius:var(--dsw-radius-lg,12px);background:var(--dsw-alias-bg-layer-1,#fff);border:1px solid var(--dsw-alias-border-l3,rgba(0,0,0,.12));box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-secondary);cursor:default;outline:none;flex-direction:column;gap:2px;padding:8px;font-size:12px;line-height:18px;display:flex;position:fixed;overflow:hidden auto}.dshTurnStats-title{color:var(--dsw-alias-label-primary);padding:2px 8px 4px;font-weight:500}.dshTurnStats-option{border-radius:var(--dsw-radius-sm);color:inherit;text-align:start;font:inherit;font-variant-numeric:tabular-nums;white-space:nowrap;background:0 0;border:none;cursor:pointer;justify-content:space-between;gap:14px;padding:4px 8px;display:flex}.dshTurnStats-option[aria-current=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}@media (hover:hover){.dshTurnStats-option:hover{background:var(--dsw-alias-interactive-bg-hover)}}.dshTurnStats-option[disabled]{opacity:.45;cursor:default}.dshTurnStats-hint{color:var(--dsw-alias-label-tertiary);white-space:normal;padding:4px 8px 2px}";
 		const CSS_TAG = "dsh-turn-stats/StatsPills.css";
 		const css = {
 			anchor: "dshTurnStats-anchor",
@@ -726,7 +730,7 @@ window.__ModuleLoader__.load({
 		const DICTIONARIES = {
 			zh: {
 				speed: "{tps} tok/s",
-				cacheHit: "缓存 {percent}%",
+				cacheHit: "{percent}%",
 				"duration.compactSeconds": "{seconds}秒",
 				"duration.compactMinutes": "{minutes}分{seconds}秒",
 				"window.label": "近{n}次",
@@ -738,7 +742,7 @@ window.__ModuleLoader__.load({
 			},
 			en: {
 				speed: "{tps} tok/s",
-				cacheHit: "Cache {percent}%",
+				cacheHit: "{percent}%",
 				"duration.compactSeconds": "{seconds}s",
 				"duration.compactMinutes": "{minutes}m{seconds}s",
 				"window.label": "last {n}",

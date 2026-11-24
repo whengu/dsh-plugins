@@ -115,6 +115,20 @@ assert(!/require\(["']@deepseek-ai\//.test(client), "client.js 不得 require �
 assert(!/require\(["'](?!react|react-dom)/.test(client.replace(/require\("react-dom"\)/g, "")), "client.js 的 require 面只能是 react / react-dom");
 assert(client.includes("window.__ModuleLoader__.load"), "client.js 必须是 lazy-CJS bundle 形态");
 
+// 4b. The reader explicitly asked for a denser status bar and a bare cache
+//     percentage. These are visible contracts, so pin the actual CSS declarations
+//     and both locale templates rather than trusting a screenshot or a comment.
+const pillRule = /\.dshTurnStats-pill\{([^}]*)\}/.exec(client)?.[1] ?? "";
+const sepRule = /\.dshTurnStats-sep\{([^}]*)\}/.exec(client)?.[1] ?? "";
+assert(/(?:^|;)gap:4px(?:;|$)/.test(pillRule), "药丸图标间距应保持 4px：状态栏密度是用户明确要求");
+assert(/(?:^|;)padding:1px 4px(?:;|$)/.test(pillRule), "药丸左右内边距应保持 4px：状态栏密度是用户明确要求");
+assert(/(?:^|;)margin:0 4px(?:;|$)/.test(sepRule), "双读数分隔符两侧应保持 4px：状态栏密度是用户明确要求");
+const cacheHitTemplates = [...client.matchAll(/cacheHit:\s*"([^"]*)"/g)].map((match) => match[1]);
+assert(
+  cacheHitTemplates.length === 2 && cacheHitTemplates.every((value) => value === "{percent}%"),
+  `缓存药丸只应显示百分数：zh/en cacheHit 都必须是 "{percent}%"，实为 [${cacheHitTemplates}]`,
+);
+
 // 5. Locale dictionaries must be balanced: the typed register requires both
 //    baseline locales and rejects a dictionary missing a key the other has.
 function dictionaryKeys(source, locale) {

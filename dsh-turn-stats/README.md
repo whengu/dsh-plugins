@@ -92,7 +92,7 @@ node ../scripts/verify-live.mjs dsh-turn-stats --session <正在看的会话 id>
 ## 验证
 
 ```bash
-pnpm check                    # 包契约 + 三处注册参数与 cell id + 双语平衡 + 两侧档位常量与 locale 窗口口径 + 语法
+pnpm check                    # 包契约 + 两处注册参数与 cell id + 双语平衡 + 两侧档位常量与 locale 窗口口径 + 语法
 pnpm test                     # 30 个用例（零网络、零浏览器）
 #   test/turn-stats.test.mjs  27 个 fold 口径用例（窗口/淘汰/档位表/加权/TTFT/边界/引用稳定性/schema）
 #   test/registry.test.mjs     3 个真装配用例：真 cordis Context + 宿主 SessionProjectionRegistry
@@ -115,6 +115,7 @@ pnpm test                     # 30 个用例（零网络、零浏览器）
 
 ## 版本
 
+- 0.4.2 — **状态栏再压缩，缓存只显示百分数**（用户 2026-11-24：「尽量压缩空间」「缓存这两个字不用写出来，直接用百分数」）。两颗药丸左右内边距 `8px → 4px`，图标/文字间距和双读数分隔间距 `6px → 4px`；`usage` 文案从 `缓存 {percent}%` / `Cache {percent}%` 改为 `{percent}%`，数据库图标继续承担语义。只动浏览器样式与文案，统计口径、窗口弹窗、宿主 fold 与 `stateVersion=4` 均不变。
 - 0.4.1 — **档位入口挪出 dock，灰档自己解释自己**（REQUIREMENTS §8.5，用户两条插话：「不要再状态栏加东西 空间不够!」与「而且当前也不对啊 只能选5次, 其他的根本无法选择」）。第三格 `turn-stats-window` 删除，弹窗改由 `activity` 那颗持有（`Pill` 传入触发器时内层渲染 `<button type="button">` + `aria-haspopup`/`aria-expanded`，不传时与 0.4.0 逐字相同，`usage` 那颗零影响）；弹窗逻辑整段拆成 `useWindowDialog(visible)` + `WindowPanel`，行为与已评审过的 0.4.0 一致，只换宿主组件。**宿主半边一字未动**（fold、`stateVersion=4`、线格式全同），所以这一版不需要重折、不需要重启宿主。"只能选 5 次"不是控件坏了：当时宿主仍是 0.4.0 之前的一代，只算得出默认档，其余档位按设计灰掉——但**灰得没有解释**是缺陷，新增 `window.stale` 一句（弹窗底部 + 灰行 `title`）。速率那颗原有的"截断才给全文 tooltip"合并进常驻 `title` 而没有丢（截断时 `完整读数｜动作`）。让掉的东西记在「已知限制」表里，不粉饰。
 - 0.4.0 — **窗口档位可在页面上切**（REQUIREMENTS §8，用户要求：不要配置文件、就在页面上改、不持久化）：宿主保留窗口从 5 条放宽到 `RECENT_WINDOW = 20`，`view` 从「一份 7 标量」换成 `{7 标量, windows: {"1"|"3"|"5"|"10"|"20": 7 标量}}`，即**每档的和都由宿主算好**，客户端只按选中档位取键（`practices.md:38` 的字面与精神都不破）。fold 状态 `{recent[≤20], published, openStep}`，**`stateVersion` 3 → 4**（字段集变了就必须 bump：`restore()` 只对版本相符的行做 `stateSchema.parse` 且**无 try/catch**，改了字段不 bump 不是读到旧数据，是在会话打开路径里抛）。顶层七个字段 = 默认档 `DEFAULT_WINDOW = 5` 的和，是**有意的兼容垫**：宿主半边与浏览器半边代次不一致的那段窗口里（包换了、页面没刷新，或反之），两个方向都只退化回 0.3.0 的显示，不会两颗药丸一起消失。客户端新增 `turn-stats-window` 一格：常驻显示 `近5次`、点开弹窗列出各档 + 该档实际样本量（**该格 0.4.1 已撤销**，入口并入速率药丸）；选择放 `globalThis` 上本插件自己冠名的槽（不依赖"工厂只执行一次"这个未复核假设），不写配置、不投影回写、刷新回默认。`react-dom` 只为了 `createPortal` 被 require —— 宿主自己的统计弹窗也是这么离开 dock 的裁剪上下文的。
 - 0.3.0 — **口径改为最近 5 次调用的平均，并新增首 token 延迟**（REQUIREMENTS §7）：fold 状态从 `{last}` 变成 `{recent[≤5], totals, openStep}`，**`stateVersion` 2 → 3**（旧 checkpoint 由注册表把读取下界拉回 seq 0 全量重折，`restoreFloor` 那条路，属预期）；线载荷改为 7 个标量的窗口和（字段名 `decodeMs/decodeTokens/cacheReadTokens/billedInputTokens` 逐字不变，新增 `count/ttftMs/ttftSteps`，去掉 per-call 的 `turn`）。`view` 返回 `state.totals` 而**非现算的新对象**——注册表按 state 引用判是否算视图、再按 view 引用判是否下发，边界类事件因此不再白送帧。客户端：速率颗合成 `时长 · 速率` 双读数（宿主 `reading()` 的形状与 `sep` 样式），新增逐字照抄的 `formatDuration` 与两条 duration 文案。**另修掉一个 0.2.0 就存在的老洞**：口径说明原本写在客户端字典的 `title`/`description` 里，而那两个键没有任何读取点，插件管理页实际一直回落 `package.json` 的英文 description；0.3.0 把文案搬到 `locale/{en,zh}.json` 的 `meta.*`（宿主真正的元数据入口，`exports` 与 `files` 各加一条），删掉那两个死键，并把窗口值的漂移门禁改到必须匹配「最近 N 次 / last N calls」短语——裸数字版被变异验证证明会漏。

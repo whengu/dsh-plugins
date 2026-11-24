@@ -112,7 +112,7 @@ ctx.slots.inject("conversation.composer.dock", () => {
 - **两颗药丸仍是宿主同款静态 plain pill**、不读 `performanceUsage` → 需求 2.2（不要可点开详情卡）满足。**0.4.1 的例外**：`activity` 那颗的内层元素是 `<button type="button">` 并带 `aria-haspopup="dialog"`，弹窗由它持有——仍是同一颗、同样式、同样宽度语义，不是新增卡片；`usage` 那颗逐字不变；
 - `useProjection("turnStats")` 无值 → `return null`，整颗不渲染（宿主 `UsagePill` 本来就这么做）；
 - 数字格式复刻宿主规则：tps ≥10 取整、<10 一位小数（`client.js:5881`）；命中率四舍五入将到 100 时自动补小数位（`client.js:8784`）。
-- **文案长度是预算**（用户 11-11 追加，REQUIREMENTS §6.4）：状态栏空间珍贵，药丸文字为 `{tps} tok/s` 与 `缓存 {percent}%`（en `Cache {percent}%`），比 v1 的「缓存命中」短两字。`tok/s` 保留是刻意的——单位一丢，同一个数在宿主和本插件就有了两种说法；而"这是缓存"由图标承载，不占字。`title` / `description` 不进状态栏，可以写全长，已改称「最近一次调用」。
+- **文案长度是预算**（用户 11-11 追加，REQUIREMENTS §6.4）：状态栏空间珍贵，药丸文字为 `{tps} tok/s` 与 `{percent}%`（0.4.2 起去掉「缓存 / Cache」前缀），数据库图标承担缓存语义。`tok/s` 保留是刻意的——单位一丢，同一个数在宿主和本插件就有了两种说法。0.4.2 起左右内边距、图标/文字间距、双读数分隔间距统一为 `4px`；垂直留白与图标尺寸不变。
 
 ### 客户端依赖纪律
 
