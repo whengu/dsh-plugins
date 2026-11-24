@@ -3,6 +3,7 @@
 > 规格来源：[REQUIREMENTS.md](REQUIREMENTS.md)。基线 dsh `0.2.2-rc.1`、profile `web`。
 > 本文写实现方案与口径定义；需求本身以 REQUIREMENTS.md 为准。
 > ⚠️ **本文写于 v1（轮口径），v2 的改动集中在 §1 决定表、§2.1、§3.1、§5、§7、§9**；其余章节（前端顶替、依赖纪律、外观材料）两版通用。
+> ⚠️ **v3（0.3.0，窗口口径 + 首 token 延迟）的增量与"本文哪些结论已被推翻"集中在 §11**；§4 的前端顶替机制、依赖纪律、外观材料三版通用。v3 的完整实现规划见 [PLAN-v0.3.0.md](PLAN-v0.3.0.md)。
 
 ## 1. 已确认的产品决定
 
@@ -186,3 +187,34 @@ ctx.slots.inject("conversation.composer.dock", () => {
 | 9 | 与「统计」页签的**每轮**行不再可比（v2 新增） | 对表时误判成丢数 | 对表对象换成"那一次调用的用量"；v1 的按轮求和对表法只适用于 0.1.x，见 HANDOFF |
 
 风险 2 与 3 的共同点是**失败都不响**，所以本插件的验收标准必须建立在「数值口径」而不是「元素存在」上。
+
+## 11. v3 增量（0.3.0：窗口口径 + 首 token 延迟）
+
+需求依据 [REQUIREMENTS §7](REQUIREMENTS.md)；实现规划 [PLAN-v0.3.0.md](PLAN-v0.3.0.md)。本节只写**相对 v2 的架构变化**与**被推翻的本文结论**，口径公式与代价以 README「数值口径（v3）」与 REQUIREMENTS §7 为准。
+
+### 11.1 新事实（都是读宿主源码/实测日志得到的，附查法）
+
+| 事实 | 怎么复查 |
+|---|---|
+| 投影 fold 看到的是**该会话 seq 0 起的全部事件**；分页与 reconnect baseline 不参与 fold | `dsh-session-projection/lib/index.js`：`drive()` 首次建 cell 传 `snapshotEvents(SessionLogOffset(0), …)`；`cellFor()` → `buildCell(…, session.snapshotEvents())`。records 才分页（`dsh-api-session-controller` 的 history controller 里 projections 与 records 分道） |
+| `stateVersion` 不一致 → 该 key 的读取下界被拉回 seq 0 **全量重折**，从不迁移 | 同文件 `restoreFloor()` 与 `restore()`（含"下界明明是 0 却喂 tail"的抛错护栏） |
+| change feed 有**三道 `Object.is`**：状态引用 → 是否算 view → view 引用 → 是否下发 | 同文件 `drive()`：`changed = !Object.is(next, previousState)` 后才 `views[1] = wire.view(next)`，再 `!Object.is(views[0], views[1])` 才发 |
+| `wire.view` 抛错的**爆炸半径是整个会话的投影快照**（`snapshot()` / `viewCell()` 无 per-key try），不只是本插件 | 同文件 `snapshot()`、`viewCell()`；上游 `dsh-session-query` 把它包成 `SESSION_QUERY_CORRUPT_SESSION` |
+| `assistant/message.data` 顶层**没有任何 timing 字段**；请求开步时刻只在 `step/start` 事件信封的 `time` 里 | 解压 `<dshHome>/sessions/<workspace-slug>/<sessionId>/session.v4.jsonl.zstd`，对 `data` 的 key 扫 `time|stamp|At|duration|elapsed` |
+| 一个 `(turn, step)` **至多一条** `assistant/message`（实测 4 会话 11858 条无一例 >1） | 同上，按 `(data.turn, data.step)` 分组计数 |
+| `assistant/attempt` **不等于"重试"**：取消、抛错、finish=error/aborted 都会落，同一步可多次 | `dsh-agent-loop/lib/index.js` 里三处 append 点；日志里 attempt 数普遍 > `llm/retry` 数 |
+
+### 11.2 因此架构上多出来的两件事
+
+1. **fold 有了前置事件**：TTFT 必须跟住 `step/start`（并按宿主做法用 `assistant/attempt` 补记该步最早的首 token）。状态因此多出 `openStep`，`step/end` 负责清它。
+2. **聚合值必须固化进状态**：`view` 返回 `state.totals`（fold 现成产物），不返回现算的新对象。否则第 11.1 行第 3 条的引用门控失效，每开一步 / 每重试 / 每关一步都白送一帧 + 一次前端重绘。用例 `boundary-only events change the state but never the published view` 与真注册表的 change feed 用例一起把这条钉住（变异验证：把 view 改成返回 `{...state.totals}`，两处同时转红）。
+
+### 11.3 本文被 v3 推翻的结论（保留原文，在此作废）
+
+| 位置 | 原文结论 | v3 现实 |
+|---|---|---|
+| §3「v2 删掉了什么」 | "fold 不再依赖任何**前置**事件" | 只为速率/缓存成立。TTFT 依赖 `step/start`；没看到开步的那次调用 `ttftMs = null`，只进速率与缓存，`ttftSteps` 可小于 `count` |
+| §3 末段 | "v2 顺带消掉了那帧多余的 `null`" | v3 又有了，且每会话恰好一帧：视图缓存初值是 `void 0`，本会话第一个改动状态的事件现在是 `step/start`。真注册表用例把它钉成预期行为，不是漏网 |
+| §2 速率一节 | "v2 只用后两条 [规则]，`step/start` 开边界与 `assistant/attempt` 补记都不再需要" | 两项都回来了，但**只服务 TTFT**：解码窗口仍用结算那次尝试自己的首 token（v2 规则不变），否则重试退避会被折进吞吐里 |
+| §7「明确不做」 | 未列 TTFT | TTFT 是"结算后可证"的量（开步时刻与首 token 时刻都已提交），不属于被否掉的"流式实时"。§7 对实时逐 token 的否定继续有效 |
+| §1 决定表「是否同时保留本轮累计」 | 不保留 | 结论不变，但理由要补一句：v3 的"窗口"就是新的求和范围，不是第二套口径，仍是单值 |

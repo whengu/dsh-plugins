@@ -187,6 +187,18 @@ outcomes.push({
   note: index.problems.length === 0 ? "源码列与已装列均与实测一致" : `${index.problems.length} 处与实测不符`,
 });
 
+// Repo-level gate for the runtime verifier itself. `verify-live.mjs` is the thing that
+// answers "did the installed code actually take effect" — if IT is broken, every such
+// judgement in this repo is empty, and the breakage is invisible unless someone runs it.
+// Its `--self-test` drives all decision branches through fixtures (no profile, no
+// browser, no $DSH_HOME writes), so it belongs in the offline gate next to the plugins.
+const liveVerifier = run("node", ["scripts/verify-live.mjs", "--self-test"], root);
+outcomes.push({
+  name: "scripts/verify-live.mjs",
+  ok: liveVerifier.ok === true,
+  note: liveVerifier.ok === true ? "11 条判定分支自检通过" : "自测失败（运行态判据工具本身坏了）",
+});
+
 const failed = outcomes.filter((outcome) => outcome.ok !== true);
 console.log("\n=== summary ===");
 for (const outcome of outcomes) {

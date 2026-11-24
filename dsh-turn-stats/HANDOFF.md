@@ -6,11 +6,11 @@
 
 | 文件 | 职责 | 改动时要一起看 |
 |---|---|---|
-| `lib/turn-stats.js` | 纯 fold：`initialTurnStatsState / applyTurnStatsEvent / turnStatsView` + zod 状态/视图 schema + `turnStatsProjectionDefinition`。零 I/O、零宿主服务依赖，可在裸 Node 跑。**v2 起 state 只有 `{last}`，且只响应 `assistant/message`，其余事件一律同引用** | `test/turn-stats.test.mjs`；口径来源 `dsh-session-stats/lib/types/projection.js:65-166` |
+| `lib/turn-stats.js` | 纯 fold：`initialTurnStatsState / applyTurnStatsEvent / turnStatsView` + zod 状态/视图/entry schema + `turnStatsProjectionDefinition` + `RECENT_WINDOW`。零 I/O、零宿主服务依赖，可在裸 Node 跑。**v3 起 state 是 `{recent[≤5], totals, openStep}`；消费 `step/start`、`assistant/attempt`、`assistant/message`、`step/end` 四种事件，其余同引用；`view` 返回 `state.totals` 这个引用（不是现算的新对象，原因见 DESIGN §11.2）** | `test/turn-stats.test.mjs`；口径来源 `dsh-session-stats/lib/types/projection.js`（`sessionStatsProjectionDefinition.apply`）；引用门控来源 `dsh-session-projection/lib/index.js` 的 `drive()` |
 | `lib/index.js` | 宿主半边：把上面那个 definition 注册到 `ctx.sessionProjections`。只 inject `sessionProjections` | 注册返回的是 callable thenable，**必须 `await` 且不要把它 return 出去**（`Invalid effect`） |
-| `lib/client.js` | 浏览器半边：lazy-CJS bundle；注册 `turnStats` 双语字典 + 以 `priority: -1` 顶替 `activity`/`usage` 两颗药丸；内含复制来的 CSS、图标 symbol 解析、两个格式化函数 | 顶替语义的四条运行时事实见 README 表格；bundle 形态照 `dsh-ability-strip/lib/client.js` |
-| `scripts/check.mjs` | 包契约静态检查：语法、`package.json` 可解析且 `files`/`exports`/`dsh.*` 与磁盘一致、patch 走 insert 且 id/name 一致、**两处注册都带 priority/order/locale**、client 不 require Harness 包、双语键集平衡 | 结构改了要同步改正则——它已经在 `registrations.length === 2` 上防了「正则匹配不到导致空过」 |
-| `test/turn-stats.test.mjs` | 15 个纯 fold 用例：口径、跨轮替换、放弃轮、时间倒挂、坏数据、引用不变性、重放确定性、schema 边界。**v2 要动其中两条**：「跨轮替换」「放弃轮」随轮口径作废，换成「连续两次调用后者覆盖前者」与「孤立 `assistant/message`（前面没有 `step/start`、`assistant/attempt`）也能出值」——后者同时钉住 fold 无前置依赖与窗口分页安全性 | `test/host-packages.mjs` 负责把 `@deepseek-ai/dsh-llm` 与 `zod` 别名到已安装 dsh（插件本身不装依赖） |
+| `lib/client.js` | 浏览器半边：lazy-CJS bundle；注册 `turnStats` 双语字典 + 以 `priority: -1` 顶替 `activity`/`usage` 两颗药丸；内含复制来的 CSS（v3 起含 `sep`）、图标 symbol 解析、三个格式化函数（tps / 百分比 / **时长**）与宿主的 `reading()` 双读数形状 | 顶替语义的四条运行时事实见 README 表格；bundle 形态照 `dsh-ability-strip/lib/client.js`；**title/description 里的窗口数字与宿主 `RECENT_WINDOW` 由 `check.mjs` 第 7 条钉在一起** |
+| `scripts/check.mjs` | 包契约静态检查：语法、`package.json` 可解析且 `files`/`exports`/`dsh.*` 与磁盘一致、patch 走 insert 且 id/name 一致、**两处注册都带 priority/order/locale**、client 不 require Harness 包、双语键集平衡（含带点的引号键）、**宿主窗口常量 = 两侧文案里的数字** | 结构改了要同步改正则——它已经在 `registrations.length === 2` 上防了「正则匹配不到导致空过」 |
+| `test/turn-stats.test.mjs` | 23 个纯 fold 用例：窗口淘汰、不足 N、加权 vs 均值、TTFT 口径（含 `assistant/attempt` 与 `step/end` 关闭边界）、重复结算去重、时间倒挂、坏数据、**边界事件改状态不改 view 引用**、引用不变性、重放确定性、schema 边界（含拒收 v2 形状、拒收超长 `recent`） | `test/host-packages.mjs` 负责把 `@deepseek-ai/dsh-llm` 与 `zod` 别名到已安装 dsh（插件本身不装依赖） |
 | `test/registry.test.mjs` | 3 个**真装配**用例：真 `Context` + 真 `SessionProjectionRegistry`，经 `session/event` 驱动，读 `snapshot()`——即浏览器投影存储走的那条路 | 假 session 只需 `header / inheritedEventCount / seq / snapshotEvents / eventAt`；别名表多带 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-session-projection` |
 | `cordis.patch.yml` | `insert` 一行 `id: turn-stats` | **不要**整段重写 `ui-chat` 那行：一条匹配的 patch 覆盖该条目的**全部** config |
 
@@ -29,6 +29,13 @@
    - **没有跟着改名的东西是故意的**：插件仍叫 `dsh-turn-stats`、投影 key 仍叫 `turnStats`。改 key 要多出一条迁移与共存路径，收益只有命名好看。看到名字以为是轮口径的人（包括下一次的我）——以 REQUIREMENTS §6 为准。
    - **v2 的 state 只剩 `{last}`**，字段形状与 v1 的 `last` 一致 → 线载荷不变 → 客户端只改文案。但持久 state 字段集变了，**`stateVersion` 必须 1 → 2**（`practices.md:27`）。
 
+9. **v3：口径从「最近一次」改成「最近 5 次的平均」，并加 TTFT**（用户 11-24 提出，选项见 REQUIREMENTS §7）。三条只有实现者会踩的点：
+   - **平均必须是和之比**（`Σtokens/ΣdecodeMs`、`ΣcacheRead/Σbilled`）。单次口径下"和之比"与"均值"数值相同，所以 v2 从没暴露过这个分歧；一旦成窗，对百分比取平均就是另一种口径，且客户端算等于违反 `practices.md:38`。用例里专门放了一组"一大一小两次调用"，均值口径下会差出一个数量级。
+   - **TTFT 需要 `step/start`，解码窗口不需要**。实测 `assistant/message.data` 无任何 timing 字段，请求开步时刻只在开步事件信封里。于是 fold 第一次有了前置事件——DESIGN §3 那句"不再依赖任何前置事件"自此作废（DESIGN §11.3）。**但解码窗口仍用结算那次尝试自己的首 token**：把被放弃的重试折进来算 tok/s 是错的（退避时间会冒充解码），折进 TTFT 才是对的（那是用户实际等的时间）。一个数字两个基线，用例分开钉。
+   - **聚合值固化成 `state.totals`，`view` 只回引用**。注册表先按 state 引用决定要不要算 view、再按 view 引用决定要不要下发；v3 的 `step/start` 会改 state，如果 view 现算新对象，等于每开一步白送一帧 + 一次重绘。变异验证：`view` 改成返回 `{...state.totals}` → fold 与真注册表两处断言同时转红。
+   - **代价换向**：v2 的代价是抖（REQUIREMENTS §6.2），v3 的代价是慢半拍（§7.3）。不是"修好了"，是换了取舍，别再翻回去。
+10. **v3 顺带确认的宿主事实**（都记在 DESIGN §11.1，附复查方法）：投影 fold 永远从 seq 0 起算，分页不影响它；`stateVersion` 不符 = 该 key 全量重折，从不迁移；`wire.view` 抛错的爆炸半径是整个会话的投影快照。
+
 ## 还差什么
 
 - [x] ~~真注册表是否接受这个 definition~~ —— 已由 `test/registry.test.mjs` 证明（注册不抛、key 在快照里可见、线值过 schema）。
@@ -36,8 +43,28 @@
 - [ ] 视觉与文案外观（字号、间距、图标、截断提示）由用户确认。数值口径已用服务端数据自证，见下。
 - [x] **v2（0.2.0）实现**：fold 只认 `assistant/message`、去掉 `open`/`settledSteps`/`turn/end` 提交点，`stateVersion` 1→2，客户端只改文案并缩短为 `缓存 {percent}%`（用户要求省状态栏空间，REQUIREMENTS §6.4）。`pnpm check` rc=0、`pnpm test` 18/18。
   **用例有效性做过变异验证**（4 个变异全转红，还原后 md5 与基线一致）：去掉「不可证就不发布」守卫 → 4 红；`stateVersion` 退回 1 → 1 红；`stateSchema` 去掉 `.strict()`（v1 的 `{open,last}` 会被当成 v2 状态静默读走）→ 1 红；去掉时间倒挂夹取 → 1 红。**新增用例里有一条专门拒收 v1 状态形状**，别顺手把 `.strict()` 去掉。
-- [x] **重启要不要做：已裁决，不查了。** 官方明文与 INSTALL.md §15.1 的代码层解释（裸 `import()`、无 cache-busting）都要求重启，而 0.2.0 装完后确实在未重启的进程里读到过 `ver 2`（下条证据第 2 点，含反证）。**用户 11-11 明确接受每次宿主变更都重启，这条悬案不再作为待办追踪**，口径就是照 §15.1 重启。重启的确定副作用照旧：旧 checkpoint 因 `stateVersion` 不符被丢弃、每会话冷读重放一次尾部。
-- [ ] **源码比已装的 0.2.0 多了几处注释/文案订正**（`cfb1336` 起：两个半边的模块头与 jsdoc、README/DESIGN/HANDOFF 的自相矛盾处）。**行为与线载荷完全一致**，只是 `lib/` 里的注释文字变了，故**未发版**；随下一次真实改动一起出包，别为注释单开版本号。核对方法：`node -p "require('/data/profiles/web/node_modules/dsh-turn-stats/package.json').version"` 是 0.2.0，而仓库 HEAD 更新——这是有意状态，不是漏装。
+- [x] **v3（0.3.0）实现完成并已装包**。窗口口径 + TTFT，`stateVersion` 2→3，线载荷换成 7 标量窗口和。验证：`node scripts/check.mjs` rc=0（其语法步需允许 spawn，受限沙箱里 `node --check` 会 EPERM，其余断言照常跑）、`node test/turn-stats.test.mjs` 23/23、`node test/registry.test.mjs` 3/3（`node --test` 同样因 spawn 被拦，改进程内跑法）。仓库级 `node scripts/check-all.mjs` → **RESULT: PASS**（四个插件 + README 索引行与实测版本一致）。
+- [x] **独立评审 PASS**（未参与实现者盲审，只看需求/冻结哈希/官方约束/宿主源码，未运行被审物）：`blocking_issues` 空、无违规嫌疑；6 条非阻塞项逐条处置记在 PLAN §12.1。**评审查出 2 条注释与代码不符 + 1 条 §6.4 口径落点从未落地**，前两条我已改注释，第三条按用户决定补成 `locale/{en,zh}.json`。
+- [x] **变异验证 9 项**（每项还原后哈希与变异前逐字节一致）：M1 去 `.slice(-N)` → 淘汰用例红；M2 `view` 返回新对象 → fold + 真注册表**同时**红；M3 TTFT 按 `count` 计数 → 5 条用例红；M4 客户端文案与 `RECENT_WINDOW` 漂移 → check 红；M6 缺 `exports["./locale/*.json"]` → 红；M7 客户端字典里重现 title → 双断言红；M8 `files` 里 glob 匹配不到文件 → 红；M5a–d 四段元数据文案各改一处 → 全红。**M5 抓出我自己门禁的两个真洞**（先 `title||description` 兜住、后 `includes("5")` 被「不足 5 次」兜住），改成必须匹配窗口短语后五个方向全含，含反向「宿主改 N=6 → 四段一起报」。
+- [x] **已装入 profile `web`**（2026-11-24）：`dsh plugin --profile web add ./dist/dsh-turn-stats-0.3.0.tgz` → pnpm 报 `- dsh-turn-stats 0.2.0 / + dsh-turn-stats 0.3.0`，实测 `C:\Users\guwh\.dsh\profiles\web\node_modules\dsh-turn-stats\package.json` = **0.3.0**，包内 8 个文件齐（含 `locale/{en,zh}.json`）；同期三个插件版本未受影响（ability-strip 0.16.3 / read-img 0.1.6 / wait-reminder 0.1.1）。
+- [x] **生效性已实测：不需要重启。** 判据是内容派生的、不随时间失效：已装包声明 `stateVersion: 3`，而宿主把注册表里的 `def.stateVersion` 原样写进投影行的 `ver`——**只要某会话的行是 `ver=3`，写出它的一定是已装的这份代码**（0.2.0 声明 2，写不出 3）。所以判定不需要任何时间先后。复现用命令，别抄本文里的数字（会变）：
+
+  ```
+  node scripts/verify-live.mjs dsh-turn-stats --session <会话 id>   # 仓库根；退出码 0 一致 / 1 不符 / 2 无从证明
+  ```
+
+  归因（当天实测）：GUI 宿主进程创建于 2026-11-23 09:38:08，早于 0.3.0 存在，独占 3080 端口；同机其余 node 进程全是它派生的 `dsh-subprocess-local/lib/runner.js`（跑 pwsh / uvicorn / vite），既不持有 Session 也不写 `session_projcache`；用户确认未重启。库里多数会话仍是 `ver 2` 的行，那是没被重写过的惰性旧行，不是反证。
+- [x] **这一轮我在同一条消息里连错三次，形状完全相同：给事实配了解释，而解释没落地。** 记下来防复犯：
+  1. 「必须重启，因为 ESM 缓存不失效」——未重启就生效了，那条因果链从没跑过。错源：把 §15.1 引用的官方明文 + 一段读码推断当成了实测。
+  2. 「本会话的投影是 `ver=3 seq=123`、`turn=1`」——那是**子 agent 会话**的行（文件名是纯 UUID、一轮十几步、几百个事件）；我自己这个会话是 3.2 万事件、turn 158。认法：**按 turn 量级和事件数认会话，绝不按 mtime 抓**（并行会话一定串台）。
+  3. 「安装发生在 13:4x」——脑补。文件系统实测安装落盘 10:49:40、tarball 本身 10:49:30，`ver=3` 的行写在 3 小时后。**凡是「什么时候」，只能出自文件系统或进程表，不能出自我对会话顺序的印象。**
+  同一条消息里我还现编了缓存命中率的式子（把已含 `cacheReadTokens` 的 `billedInputTokens` 又加了一遍 cacheRead），把 99.8% 说成 50%。**数字要么来自代码里那个式子（`lib/client.js` 的 `formatCacheHitPercent(cacheReadTokens, billedInputTokens)`），要么来自命令输出，不准在叙述里现算。**
+- [x] **仓库新增运行态判据工具 `scripts/verify-live.mjs`**（2026-11-24，起因就是本文件上面那三条误判）：读磁盘给出「源码版本 / profile 实装版本 / 该会话投影行的 `ver`·`seq`·`val`」，退出码 `0` 已证明一致、`1` 不符、`2` 无从证明，并把"证明不了什么"打印在结果里。**已接进 `check-all`**（跑它的 `--self-test`，11 条判定分支用工作区内的夹具覆盖，跑完即删，故 `.gitignore` 收了 `.verify-live-selftest/`）。
+  - **它自己抓出过我两个缺陷**，都是手工跑不出来的：① `exec()` 返回 `null` 我按 `!== undefined` 判 → 任何"注册投影但无 `initial*State()`"的插件会让它抛 TypeError；② FAIL 分支的提示写「看下面 mtime」，可那条路径下面什么都没打印 → 改成把两个时间戳打进消息本身。
+  - **沙箱事实（实测）**：`check-all` 要派生 `npm`/`git` 子进程，受限沙箱里会 `spawnSync git EPERM` 把四个插件全部假红；`verify-live.mjs` 是零 spawn 的纯 `node:fs`，同环境下照跑。所以"运行态判据"这类工具写成不派生子进程是有实际收益的，不是洁癖。
+- [x] **运行期验收（§7.4）已过**：服务端侧判据由 `scripts/verify-live.mjs` 核对（见上条），界面侧由**用户目视确认**——硬刷新后 activity 那颗显示成两个读数（`时长 · 速率`）。注意归因：DOM 那半是用户看到的，不是我测的，我本轮按规则未动浏览器。
+- [x] **重启悬案已结（2026-11-24）：不需要重启。** 这条曾按用户 11-11 的裁决"接受重启代价、不再追踪"挂起，但把它当成**事实**用是错的——0.3.0 装完（用户确认未重启）活着的进程立刻写出 `ver 3`，加上 0.2.0 那次，两次实测都与官方明文和代码层推断冲突。结论与归因见上一条与 INSTALL.md §15.1「实测三」。**留在文档里的教训**：官方明文 + 读码推断都不算实测；"用户有没有重启"直接问用户。
+- [x] ~~源码比已装的 0.2.0 多了几处注释/文案订正，未发版~~ —— **已过时**：0.3.0 已把这些订正连同窗口口径一起装进 profile `web`，不存在"源码领先已装版本"的状态。留这一条只提醒一件事：**别拿文档里的版本列当实装状态**，要现查——`node scripts/verify-live.mjs dsh-turn-stats`（不给 `--session` 时它只核版本，够用）。
 - [x] ~~下期若做实时值，改动点是宿主 fold 增加 `open` 快照下发~~ —— **v2 走了另一条路**：不新增 `open` 下发，而是**取消跨调用求和**，直接发每次调用的结算值，代码反而变少。真·流式实时（接 `agent/assistant-stream`）已明确否决，理由写在 DESIGN §7。
 
 ## 回滚

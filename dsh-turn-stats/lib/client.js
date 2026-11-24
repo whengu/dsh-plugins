@@ -2,8 +2,9 @@
  * dsh-turn-stats — browser half.
  *
  * Replaces the two composer statistics pills in place, so the same two slots
- * keep their exact position and show the most recent settled call's figures
- * instead of the whole session's. The replacement is the framework's own
+ * keep their exact position and show the last few settled calls' averages
+ * instead of the whole session's: time to first token and decode speed in one
+ * pill, cache hit in the other. The replacement is the framework's own
  * shadowing mechanism, not a DOM patch: `conversation.composer.dock` is a list
  * slot whose cell key is `options.id`, and an entry that reuses a shipped id joins THAT
  * cell; the renderer sorts a list slot by `priority` ascending and then by
@@ -23,10 +24,17 @@
  *      changed", so the pills stay honest: no figures, no pill.
  *
  * No Harness Client package is required (practices.md:35): the pill markup, the
- * pill CSS and both formatters are copied from the host and re-owned here, the
- * glyph comes from the sprite the shell already ships, and only `--dsw-alias-*`
- * tokens are referenced. Copying is the sanctioned route; importing the
- * primitives is not, and a component that throws blanks the whole slot entry.
+ * pill CSS and both formatters are copied from the host and re-owned here, and
+ * the glyph comes from the sprite the shell already ships. Copying is the
+ * sanctioned route; importing the primitives is not, and a component that throws
+ * blanks the whole slot entry.
+ *
+ * Colour comes only from `--dsw-alias-*` tokens. The CSS keeps three shipped
+ * tokens that are not colours, because they are what makes the copied pill carry
+ * the shipped pill's metrics: `--dsw-radius-sm`, and the two
+ * `--dsh-content-font-*-secondary` sizing tokens, which — as in the shipped file
+ * they came from — each carry a literal fallback (13px / 0px). Dropping them
+ * would satisfy the letter of practices.md:34 and change how the pill looks.
  *
  * Lazy-CJS bundle form: executing this script only registers the factory; every
  * module-body side effect lives inside it.
@@ -59,13 +67,15 @@ window.__ModuleLoader__.load({
 		 * with the hashed class prefix replaced by a stable one of ours. Values are
 		 * untouched so the pill keeps its metrics; the shipped file's `button.` rules
 		 * are dropped because this half renders no button (no dialog in Compact mode).
+		 * The `sep` rule is kept because the speed pill now carries two readings.
 		 */
-		const CSS = ".dshTurnStats-anchor{min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));display:inline-flex}.dshTurnStats-pill{box-sizing:border-box;border-radius:var(--dsw-radius-sm);max-width:100%;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;background:0 0;border:none;align-items:center;gap:6px;padding:1px 8px;display:inline-flex}.dshTurnStats-pill svg{flex:none;width:14px;height:14px}.dshTurnStats-label{text-overflow:ellipsis;min-width:0;overflow:hidden}";
+		const CSS = ".dshTurnStats-anchor{min-width:0;font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));display:inline-flex}.dshTurnStats-pill{box-sizing:border-box;border-radius:var(--dsw-radius-sm);max-width:100%;color:var(--dsw-alias-label-tertiary);font:inherit;font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap;background:0 0;border:none;align-items:center;gap:6px;padding:1px 8px;display:inline-flex}.dshTurnStats-pill svg{flex:none;width:14px;height:14px}.dshTurnStats-label{text-overflow:ellipsis;min-width:0;overflow:hidden}.dshTurnStats-sep{color:var(--dsw-alias-separator-primary);margin:0 6px}";
 		const CSS_TAG = "dsh-turn-stats/StatsPills.css";
 		const css = {
 			anchor: "dshTurnStats-anchor",
 			pill: "dshTurnStats-pill",
 			label: "dshTurnStats-label",
+			sep: "dshTurnStats-sep",
 		};
 
 		/** Injected once per document; the shipped packages tag their own style the same way. */
@@ -106,6 +116,21 @@ window.__ModuleLoader__.load({
 		function formatTokensPerSecond(tps) {
 			const clamped = Math.max(0, tps);
 			return clamped >= 10 ? String(Math.round(clamped)) : String(Math.round(clamped * 10) / 10);
+		}
+
+		/**
+		 * Compact duration: 45.2s under a minute, 2m42s from there on.
+		 * Copied from the shipped chat package, both the arithmetic and the two
+		 * locale keys behind it, so a latency reads the same here as in the host's
+		 * own statistics dialog instead of getting a second dialect.
+		 * @param {number} ms - duration in milliseconds.
+		 * @returns {string} display duration.
+		 */
+		function formatDuration(ms, t) {
+			const s = ms / 1e3;
+			if (s < 60) return t("duration.compactSeconds", { seconds: Math.round(s * 10) / 10 });
+			const whole = Math.round(s);
+			return t("duration.compactMinutes", { minutes: Math.floor(whole / 60), seconds: whole % 60 });
 		}
 
 		/** Round a cache-read ratio to exact percentage units, with positive ties rounded up. */
@@ -169,6 +194,22 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
+		 * One or two readings joined by the shipped separator glyph. Mirrors the
+		 * shipped chat package's `reading()`: the pill shows the parts with the
+		 * shipped `·` between them, and `text` is the plain full reading a clipped
+		 * pill has to offer in its tooltip.
+		 *
+		 * Deliberately two strings rather than a node list: the label span takes
+		 * them as separate children, which needs neither a Fragment nor keyed array
+		 * children, and keeps this half's `require` surface at `react` alone.
+		 * @param {string} first
+		 * @param {string | null} second
+		 */
+		function reading(first, second) {
+			return { first, second, text: second === null ? first : `${first} · ${second}` };
+		}
+
+		/**
 		 * One pill: the shipped `PlainPill` shape (anchor span → pill span → glyph +
 		 * label) with the shipped `data-composer-stat` marker, so anything that finds
 		 * these pills by that attribute keeps finding them.
@@ -179,9 +220,9 @@ window.__ModuleLoader__.load({
 		 * measuring on hover and setting the native title then; the browser's own
 		 * delay and the shipped 200 ms one are close enough to be indistinguishable
 		 * in use, and nothing appears when the text fits.
-		 * @param {{ stat: string, symbol?: string, text: string }} props
+		 * @param {{ stat: string, symbol?: string, first: string, second: string | null, text: string }} props
 		 */
-		function Pill({ stat, symbol, text }) {
+		function Pill({ stat, symbol, first, second, text }) {
 			return h(
 				"span",
 				{
@@ -198,13 +239,22 @@ window.__ModuleLoader__.load({
 					"span",
 					{ className: css.pill },
 					symbol === void 0 ? null : h("svg", { "data-icon": symbol, "aria-hidden": "true" }, h("use", { href: `#${symbol}` })),
-					h("span", { className: css.label }, text),
+					h(
+						"span",
+						{ className: css.label },
+						first,
+						second === null ? null : h("span", { className: css.sep, "aria-hidden": "true" }, "·"),
+						second,
+					),
 				),
 			);
 		}
 
 		/**
-		 * Decode speed for the most recent settled call.
+		 * Time to first token and decode speed, averaged over the window the Host
+		 * keeps (`RECENT_WINDOW` settled calls, fewer when the session has not made
+		 * that many). Both readings are ratios of sums computed on the Host; this
+		 * half only formats them.
 		 * @param {{ useProjection: (key: string) => any, t: (key: string, options?: any) => string }} props
 		 */
 		function ActivityPill({ useProjection, t }) {
@@ -212,21 +262,28 @@ window.__ModuleLoader__.load({
 			// `null` is the wire's empty value (no settled call yet);
 			// `undefined` covers a snapshot that has not carried the key at all.
 			if (stats == null) return null;
-			// The same gate the shipped pill uses: a call with no decode window has no
-			// speed at all, so show nothing. A settled call that reports zero output
-			// tokens (or a rate that rounds to zero) DOES show `0 tok/s` — that is a
-			// measured claim, not a placeholder; see REQUIREMENTS §6.5.
-			if (!(stats.decodeMs > 0)) return null;
-			const tps = stats.decodeTokens / (stats.decodeMs / 1e3);
+			// The same gate the shipped pill uses: a window with no decode time has
+			// no speed at all, so show nothing. A window whose calls reported zero
+			// output tokens (or a rate that rounds to zero) DOES show `0 tok/s` —
+			// that is a measured claim, not a placeholder; see REQUIREMENTS §6.5.
+			const speed =
+				stats.decodeMs > 0
+					? t("speed", { tps: formatTokensPerSecond(stats.decodeTokens / (stats.decodeMs / 1e3)) })
+					: null;
+			// Averaged over the calls that HAVE a boundary, which can be fewer than
+			// the window: a settlement the fold never saw open has no honest TTFT and
+			// is left out rather than counted as zero (REQUIREMENTS §7).
+			const latency = stats.ttftSteps > 0 ? formatDuration(stats.ttftMs / stats.ttftSteps, t) : null;
+			if (speed === null && latency === null) return null;
 			return h(Pill, {
 				stat: ACTIVITY_ID,
 				symbol: symbolIdOf("gauge-outline"),
-				text: t("speed", { tps: formatTokensPerSecond(tps) }),
+				...reading(latency ?? speed, speed === null || latency === null ? null : speed),
 			});
 		}
 
 		/**
-		 * Cache-hit share for the most recent settled call.
+		 * Cache-hit share for the same window of settled calls.
 		 * @param {{ useProjection: (key: string) => any, t: (key: string, options?: any) => string }} props
 		 */
 		function UsagePill({ useProjection, t }) {
@@ -237,26 +294,35 @@ window.__ModuleLoader__.load({
 			return h(Pill, {
 				stat: USAGE_ID,
 				symbol: symbolIdOf("database-outline"),
-				text: t("cacheHit", { percent }),
+				...reading(t("cacheHit", { percent }), null),
 			});
 		}
 
 		/**
 		 * Copy taken from the shipped strings, in this plugin's own namespace, so a
-		 * host rename of `message.tokensPerSecond` cannot blank these pills.
+		 * host rename of `message.tokensPerSecond` cannot blank these pills. The two
+		 * duration keys are the shipped wording verbatim, for the same reason
+		 * `formatDuration` is.
+		 *
+		 * What the pills MEAN (the window size, the averaging rule) is deliberately
+		 * NOT here: nothing in this half renders such a string, and the plugin
+		 * inventory does not read this dictionary — it reads `locale/*.json`
+		 * (`dsh-app-boot`'s `readPluginMeta` → `dictionariesOf`, which falls back to
+		 * `package.json` name/description). `scripts/check.mjs` pins the window size
+		 * in those files to the Host's `RECENT_WINDOW`.
 		 */
 		const DICTIONARIES = {
 			zh: {
-				title: "最近一次调用",
-				description: "速率与缓存命中率按最近一次模型调用统计，结算即更新。",
 				speed: "{tps} tok/s",
 				cacheHit: "缓存 {percent}%",
+				"duration.compactSeconds": "{seconds}秒",
+				"duration.compactMinutes": "{minutes}分{seconds}秒",
 			},
 			en: {
-				title: "Last call",
-				description: "Speed and cache hit for the most recent model call, refreshed as each call settles.",
 				speed: "{tps} tok/s",
 				cacheHit: "Cache {percent}%",
+				"duration.compactSeconds": "{seconds}s",
+				"duration.compactMinutes": "{minutes}m{seconds}s",
 			},
 		};
 

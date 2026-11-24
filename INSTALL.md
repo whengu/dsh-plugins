@@ -384,7 +384,7 @@ dsh-plugins/                       ← 插件单仓库（git）
 
 > 两种方式用的都是 `dsh plugin --profile web add`，**不是** DSH 官方的 `plugin_manager install_bundle`。官方入口传的是包**目录**（= 链接源码），适合本地热迭代；这里选 tarball / git 源是为了发布隔离与跨机器一致。取舍与官方原文见 [§15.2](#152-官方安装入口我们没在用)。
 >
-> **升级已装插件时注意**：替换已安装包的**宿主 JS** 必须重启 Host 才生效（官方明文，见 [§15.1](#151-重载与重启官方明文决定改完要不要重启)）；只改客户端 bundle 则硬刷新即可。
+> **升级已装插件时注意**：替换已安装包的**宿主 JS** 后**别猜，现测**——官方明文说"必须重启"，本机两次实测却都是未重启即生效（[§15.1](#151-重载与重启官方明文决定改完要不要重启)，11-11 与 11-24）。判据是探测只有新代码才有的行为；探不到才重启。只改客户端 bundle 则硬刷新即可。
 
 ### 11.1 为什么不能把 tgz / profile 复制到别的机器
 
@@ -561,7 +561,7 @@ $prof = Join-Path $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:U
 | `dsh-ability-strip` | 浏览器 `Ctrl+F5`，输入框下方出现 `skill N \| MCP N`，点击行展开明细 |
 | `dsh-subagent-wait-reminder` | 派发一个子智能体，派发结果后应紧跟一条 user 角色 `<system-reminder>`；纯 Host 侧，不需要刷新浏览器 |
 
-**重启规则**：只改浏览器半边 → Host 不用重启，硬刷新即可；**改了宿主半边代码 → 必须重启 Host 进程**（ESM 缓存，`dsh-hmr` 只重组层不重新求值模块，见 §4 的实测证据）。有浏览器半边的插件无论如何都要硬刷新。
+**重启规则**：只改浏览器半边 → Host 不用重启，硬刷新即可；**改了宿主半边代码 → 现测，别默认要重启**（本机两次实测未重启即生效，见 §15.1 实测二/三；那条"ESM 缓存所以必然不热"的代码层推断与这两次实测冲突，尚未归因）。有浏览器半边的插件无论如何都要硬刷新。
 
 ### 11.6 回滚
 
@@ -672,13 +672,25 @@ dsh plugin --profile web add ./dist/<包名>-<版本>.tgz
 | 新增一个 bundle（此前从未装过） | ❌ 可通过 HMR 激活 |
 | 客户端 bundle（`lib/client.js`） | ❌ Host 不用重启，浏览器硬刷新即可 |
 | 配置 / patch 层 / 条目增删禁用 | ❌ `dsh-hmr` 重组层 |
-| **替换已安装包的宿主 JS（`lib/index.js`）** | ✅ **必须重启**（"fresh JavaScript module generation"） |
+| **替换已安装包的宿主 JS（`lib/index.js`）** | ⚠️ **别照本表倒推，现测**：官方那句 "requires restart" 在本机两次实测里都不成立（见下 11-11 与 11-24）。判据只有一个——**探测只有新代码才有的行为**；探测不到才重启（代价 = 一次会话中断） |
 
-**为什么它不热**（代码层，便于自查）：`cordis-plugin-loader` 用裸路径 `import()`（相对路径 `import(new URL(name, baseUrl).href)`、包名 `import(resolve(name))`），**无任何 cache-busting**；`internal/update` 的 "reload" 只是拿已缓存的模块命名空间重新 `apply`；`dsh-app-boot` 虽通过原生插件访问 Node 内部 ESM loader，但只用于**解析路由**（拦截 `resolveSync`）与特性探测（`getOrCreateModuleJob` 仅出现在 `modern` 判断里），**从不失效 module job**。
+**为什么它不热**（代码层推断，**已被两次实测部分推翻，别当结论用**）：`cordis-plugin-loader` 用裸路径 `import()`（相对路径 `import(new URL(name, baseUrl).href)`、包名 `import(resolve(name))`），**无任何 cache-busting**；`internal/update` 的 "reload" 只是拿已缓存的模块命名空间重新 `apply`；`dsh-app-boot` 虽通过原生插件访问 Node 内部 ESM loader，但只用于**解析路由**（拦截 `resolveSync`）与特性探测（`getOrCreateModuleJob` 仅出现在 `modern` 判断里），**从不失效 module job**。这段读码没读出"新代码怎么会生效"，可 11-11 与 11-24 两次都实测到新代码在未重启进程里跑起来了——**说明这条推断链不完整**（缺的环节可能是 profile 组合时 Loader 树重建、或安装路径的 realpath 变化，均未查实，别照抄这里任何一句当解释）。
 
-**本机实测（2026-11-09）**：替换 `dsh-ability-strip` 0.3.0 → 0.4.0 后硬刷新，客户端已是 0.4.0（新警示标出现），但新增的 `GET /api/ability-strip/events` 仍 404、旧的 `POST /api/ability-strip` 正常 200 → 宿主仍是旧模块代际。
+**实测一（2026-11-09，判"没生效"）**：替换 `dsh-ability-strip` 0.3.0 → 0.4.0 后硬刷新，客户端已是 0.4.0（新警示标出现），但新增的 `GET /api/ability-strip/events` 仍 404、旧的 `POST /api/ability-strip` 正常 200 → 当时判宿主仍是旧模块代际。**这条探针本身可疑**（未证实的假说，记在这里防下次重犯）：HTTP 路由是在组合期注册的，"路由 404" 分不清"模块没重新求值"和"模块求值了但路由表没重建"，是**假阴性的好材料**。
 
-**另一次与之冲突的观察（2026-11-11，未归因，口径不变）**：装 `dsh-turn-stats` 0.1.1 → 0.2.0（宿主 `lib/turn-stats.js` 变了、投影 `stateVersion` 1→2）后，在**未重启**的进程里就读到了只有新代码才能产出的投影 `ver 2`（当时 `ps` 显示 dsh `etimes 973`，容器内只有一个 node 进程、无 worker 可归因）。可上面那条代码层解释并没有被推翻：loader 仍是裸 `import(name)`、无 cache-busting，且 `node_modules/<包>` 是**真实目录而非版本化软链**（换版本不换路径，所以"路径变了才拿到新代码"这个假说不成立）。**两条都是实测，谁也没被解释掉**，因此：本表的"必须重启"**维持不变**，也不为此追加调查（用户 2026-11-11 裁决：接受每次重启的代价）。细节与反证出处见 `dsh-turn-stats/HANDOFF.md`「安装与实测证据（0.2.0）」第 2 条。
+**实测二（2026-11-11，判"已生效"）**：装 `dsh-turn-stats` 0.1.1 → 0.2.0（宿主 `lib/turn-stats.js` 变了、投影 `stateVersion` 1→2）后，在**未重启**的进程里就读到了只有新代码才能产出的投影 `ver 2`（当时 `ps` 显示 dsh `etimes 973`，只有一个 node 进程、无 worker 可归因）。
+
+**实测三（2026-11-24，判"已生效"，探针与归因都补齐了）**：`dsh plugin --profile web add dsh-turn-stats-0.3.0.tgz` 装入 profile `web`（安装落盘实测：profile 目录内文件 mtime `10:49:40`，tarball 本身 `10:49:30`），**用户确认没有重启 Host**。此后 13:51 起多个会话的投影 checkpoint 被写成 `ver=3` + `val={recent,totals,openStep}`——**0.2.0 的代码声明的是 `stateVersion: 2`，写不出 `ver=3`**，所以这行本身就是新代码跑过的证据，判定**不依赖任何时间先后**（时间只是辅助：`ver` 是内容派生的，写它的那段代码是宿主从注册表里拿的 `def.stateVersion`）。归因用进程普查做死：GUI 宿主 PID 5752 命令行 `…/@deepseek-ai/dsh/lib/bin.js web --no-open`，**创建时间 11-23 09:38:08**（早于 0.3.0 存在），独占 3080 端口；同机另 7 个 node 进程全部是它派生的 `dsh-subprocess-local/lib/runner.js`（跑 pwsh / uvicorn / vite），既不持有 Session 也不写 `session_projcache`。**结论：未重启即生效，本表先前那行"必须重启"是错的。**
+
+**判据已固化成命令，不再依赖任何人（包括我）记得来查**：
+
+```
+node scripts/verify-live.mjs <插件目录名> --session <正在看的会话 id>
+```
+
+它打印源码版本、profile 实装版本、该会话投影行的 `ver`/`seq`/`val` 字段，并**明说自己证明到哪一步**（退出码 0 已证明一致 / 1 不符 / 2 无从证明）。浏览器半边它证不了（要界面硬刷新后看 DOM），"有没有重启"它也证不了（问运行 Host 的人）。**别用 `ls -t` 猜会话**——并行会话会串台，这次就串了：我一度把一个**子 agent 会话**的投影当成自己会话的，直到对不上 turn 数量级才发现。
+
+> **判别法（唯一可靠口径）**：不要靠日志、进程列表，**也不要靠本表和本仓库引用的官方明文**倒推——**探测只有新代码才有的行为**，并确认这个探针只可能在"新代码跑了"时为真（HTTP 路由注册不适合当探针，见实测一）。投影类插件的天然探针就是 checkpoint 的 `ver` 与 `val` 形状。**"用户有没有重启"直接问用户**，这是只有对方知道的事实，比任何推断都便宜。
 
 **`plugin_manager` 的 `restart-required` 不能当作唯一依据**（同日实测）：两次替换已装包（含宿主 JS 变化的 0.2.0）都只回 `application: "applied"`、`warnings: []`，**没有**报 `restart-required`。所以 15.2 那句"官方 API 会直接给出"要按"给了就信、没给不代表不用重启"来用。
 

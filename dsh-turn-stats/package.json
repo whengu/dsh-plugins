@@ -1,14 +1,15 @@
 {
   "name": "dsh-turn-stats",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Point the two composer stat pills (decode speed, cache hit) at the most recent model call instead of the whole session.",
+  "description": "Point the two composer stat pills (time to first token + decode speed, cache hit) at the last few model calls instead of the whole session.",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "engines": {
@@ -33,6 +34,7 @@
     "lib/turn-stats.js",
     "lib/client.js",
     "cordis.patch.yml",
+    "locale/*.json",
     "README.md"
   ],
   "scripts": {

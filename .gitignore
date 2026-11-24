@@ -6,3 +6,6 @@ profile-backups/
 pnpm-lock.yaml
 # Mutation-verification scratch copies (a mutated file kept beside the real one).
 .mut/
+# Fixtures built by scripts/verify-live.mjs --self-test (removed on exit; ignored in case
+# a crash leaves one behind, and so a leftover can never be mistaken for a plugin).
+.verify-live-selftest/

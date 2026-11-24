@@ -41,7 +41,7 @@ push 被拒（`rejected (fetch first)`）不是意外，是并发改同一仓库
 | [dsh-ability-strip](dsh-ability-strip/) | host + client 双半边 | 0.16.3 | `web` profile **0.16.3**（2026-11-11 实测；此行曾长期停在 0.5.0） | [README](dsh-ability-strip/README.md) · [HANDOFF](dsh-ability-strip/HANDOFF.md) |
 | [dsh-subagent-wait-reminder](dsh-subagent-wait-reminder/) | 纯 host 半边 | 0.1.1 | `web` profile **0.1.1**（2026-11-11 实测；0.1.1 只加测试，`lib/index.js` 与 0.1.0 逐字节相同） | [README](dsh-subagent-wait-reminder/README.md) · [HANDOFF](dsh-subagent-wait-reminder/HANDOFF.md) |
 | [dsh-read-img](dsh-read-img/) | 纯 host 半边 | 0.1.6 | `web` profile **0.1.6**（2026-11-09 装入，模型配置沿用原 `tool-vision`；装完无需重启 Host，已实测生效） | [README](dsh-read-img/README.md) · [HANDOFF](dsh-read-img/HANDOFF.md) |
-| [dsh-turn-stats](dsh-turn-stats/) | host + client 双半边 | 0.2.0 | `web` profile **0.2.0**（2026-11-11 装入并做运行态核对：投影 `ver 2`、同一轮内随每次调用刷新。源码另含若干**注释订正**，行为与线载荷一致，有意未发版——核对到 HEAD 比已装新不是漏装，见其 HANDOFF） | [README](dsh-turn-stats/README.md) · [HANDOFF](dsh-turn-stats/HANDOFF.md) |
+| [dsh-turn-stats](dsh-turn-stats/) | host + client 双半边 | 0.3.0 | `web` profile **0.3.0**（2026-11-24 装入：口径改为最近 5 次调用平均 + 首 token 延迟，投影 `stateVersion` 2→3，包内新增 `locale/{en,zh}.json`。**未重启 Host 即已生效**——实测替换后 checkpoint 已写 `ver 3` + `{recent, totals, openStep}`；生效与否一律按这个判据现查，别照文档里的"必须重启"倒推） | [README](dsh-turn-stats/README.md) · [HANDOFF](dsh-turn-stats/HANDOFF.md) |
 
 > 「已装版本」是**实测值**（读 `$DSH_HOME/profiles/<profile>/node_modules/<包名>/package.json`），不是推断。核对命令见 [INSTALL.md §11.5](INSTALL.md#115-升级)。**发版的那次改动要顺手把本表对应行一起改掉**——2026-11-11 一次性核对时发现三行里有两行停在旧版本，说明"记得改"靠不住。
 >
@@ -78,6 +78,14 @@ node scripts/check-all.mjs
 
 > 末尾只有 `RESULT: PASS` 才算过。它只跑离线检查，不需要 profile、不需要浏览器、不碰 `$DSH_HOME`。`test:live` 这类 opt-in 脚本不会被它执行。
 
+**离线绿 ≠ 装上去生效了。** 这两件事分属两个命令，别用前者替后者说话：
+
+```powershell
+node scripts/verify-live.mjs <插件目录名> --session <正在看的会话 id>
+```
+
+它打印源码版本、profile 实装版本、该会话投影行的 `ver`/`seq`/`val` 字段，退出码 `0` 已证明一致 / `1` 实测不符 / `2` 无从证明（并说明缺什么）。**它只读磁盘、零 spawn**，受限沙箱里照跑；浏览器半边与"有没有重启 Host"它明说自已证不了。为什么需要它：2026-11-24 我曾照文档断言"替换已装包必须重启"，实测是未重启即生效——判据当时全在磁盘上，只是没人跑。
+
 **开发时改源码，绝不影响已经安装的线上版本**——tarball 安装是解包拷贝，源码与运行副本物理隔离。要让线上更新，必须显式走一遍「递增版本号 → `pnpm pack` → `dsh plugin --profile web add`」。完整铁律与原因见 [INSTALL.md](INSTALL.md) 第 0–2 节。
 
 ## 仓库结构
@@ -89,6 +97,7 @@ dsh-plugins/
 ├── .gitattributes             ← eol=lf：换行不在各机器之间漂移
 ├── .gitignore                 ← node_modules/ dist/ profile-backups/ *.tgz *.broken
 ├── scripts/check-all.mjs      ← 一条命令跑完所有插件的 check（含各自 test）
+├── scripts/verify-live.mjs    ← 运行态核对：实装版本 + 投影 ver/val，证明生效到哪一步
 ├── dsh-ability-strip/
 │   ├── README.md  HANDOFF.md
 │   ├── package.json  cordis.patch.yml

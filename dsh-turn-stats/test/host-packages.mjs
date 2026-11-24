@@ -1,18 +1,24 @@
 /**
  * Host packages for the tests (test-only; nothing here ships with the plugin).
  *
- * `lib/index.js` imports `@deepseek-ai/schemastery` (config schema) and
- * `@deepseek-ai/dsh-tools` (`defineTool`). Neither is a dependency of this
- * package: dsh supplies both at runtime — every profile bundle is loaded with
- * the installation's dependency tree added to Node's resolvers — which is why
- * `package.json` lists them as *optional peers* and `engines.dsh` gates the
- * runtime instead. A clean checkout therefore has no `node_modules`, and a bare
- * `import "../lib/index.js"` fails with ERR_MODULE_NOT_FOUND.
+ * `lib/turn-stats.js` imports `@deepseek-ai/dsh-llm` (`assistantStreamFirstTokenTime`)
+ * and `zod`. Neither is a dependency of this package: dsh supplies both at
+ * runtime — every profile bundle is loaded with the installation's dependency
+ * tree added to Node's resolvers — which is why `package.json` lists them as
+ * *optional peers* and `engines.dsh` gates the runtime instead. A clean checkout
+ * therefore has no `node_modules`, and a bare `import "../lib/turn-stats.js"`
+ * fails with ERR_MODULE_NOT_FOUND.
  *
- * This module locates the installed dsh and aliases exactly those two bare
- * specifiers to the files inside it, so the tests exercise the real host modules
- * while `lib/` stays untouched. Not a skip and not a stub: if the packages cannot
- * be found the run fails, with the search path and the remedy in the message.
+ * `test/registry.test.mjs` additionally loads `@deepseek-ai/cordis` (a real
+ * `Context`) and `@deepseek-ai/dsh-session-projection` (the real registry) to
+ * assemble the host side around the same fold. Those two are test scaffolding
+ * only and are deliberately NOT peers: the plugin never imports them;
+ * `lib/index.js` receives the registry as `ctx.sessionProjections`.
+ *
+ * This module locates the installed dsh and aliases those bare specifiers to the
+ * files inside it, so the tests exercise the real host modules while `lib/`
+ * stays untouched. Not a skip and not a stub: if the packages cannot be found
+ * the run fails, with the search path and the remedy in the message.
  *
  * Search order (cheap checks only, no network, no install):
  *   1. `DSH_HOST_DIR` — the installed `@deepseek-ai/dsh` package directory.

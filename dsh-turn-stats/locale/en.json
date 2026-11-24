@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Last 5 calls",
+    "description": "Speed, cache hit and time to first token averaged over the last 5 model calls, refreshed as each call settles; fewer when the session has made fewer. Averages are sums divided by sums, not averages of percentages."
+  }
+}
