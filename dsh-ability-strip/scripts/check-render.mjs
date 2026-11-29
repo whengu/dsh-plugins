@@ -418,7 +418,7 @@ function findByLabel(node, label) {
 /**
  * The words a collapsed mark carries in its tooltip instead of printing them.
  *
- * The row is icons-only, so "未连接 / 连接故障 / 读取失败" live in the chip's `title`
+ * The row is icons-only, so "未连接 / 客户端加载失败 / 读取失败" live in the chip's `title`
  * (and the same sentence reaches the panel heading). These helpers read that, so a
  * state assertion does not need the words to be visible in the row.
  * @param tree - built tree root.
@@ -432,8 +432,70 @@ function markTitle(tree, label) {
 
 /** @returns the MCP mark's tooltip, e.g. `MCP：未连接`. */
 const mcpStateOf = (tree) => markTitle(tree, "MCP");
-/** @returns the skill mark's tooltip, e.g. `技能清单读取失败`. */
-const skillStateOf = (tree) => markTitle(tree, "技能");
+/**
+ * Open the detail panel from the collapsed row.
+ *
+ * Assertions that used to read a count off a collapsed chip have to open the panel
+ * first: the dock carries ONE mark (0.17.0), and the counts live in summary rows.
+ * Opening is a real read trigger, so a caller that counts reads must account for it.
+ * @param props - the strip's props.
+ * @returns the row control that was clicked, or undefined.
+ */
+function openDetail(props) {
+	const tree = render(props);
+	// `findButton` matches on a substring, and the open row's label is 收起明细 —
+	// clicking it here would close the panel this helper exists to open.
+	if (findByLabel(tree, "收起明细") !== undefined) return undefined;
+	const opener = findButton(tree, "明细");
+	opener?.props?.onClick?.();
+	return opener;
+}
+
+/**
+ * Expand one summary row of the open panel.
+ *
+ * The row renders whether it is open or closed, so this doubles as the assertion
+ * that a row exists, independent of its current state. Rows are named `${label} 明细`
+ * because the dock's own mark is already named "MCP" — one accessible name per
+ * element, so "the mark" and "the row" can be addressed separately.
+ * @param tree - the built panel tree.
+ * @param label - the group name.
+ * @returns the row button, or undefined.
+ */
+function expandRow(tree, label) {
+	const row = findByLabel(tree, `${label} 明细`);
+	if (row !== undefined && row.props?.["aria-expanded"] === false) row.props.onClick();
+	return row;
+}
+
+/** Collapse one summary row that is currently open. */
+function collapseRow(tree, label) {
+	const row = findByLabel(tree, `${label} 明细`);
+	if (row !== undefined && row.props?.["aria-expanded"] === true) row.props.onClick();
+	return row;
+}
+
+/** Open the panel, expand `label`, and return that row's tooltip. */
+function rowTitleOf(props, label) {
+	openDetail(props);
+	expandRow(render(props), label);
+	return markTitle(render(props), label);
+}
+
+/**
+ * The status banner's own text.
+ *
+ * Addressed by its data attribute because the fault dialog also renders the words
+ * "MCP 客户端加载失败": reading the whole tree let a banner that lied about the state pass.
+ * @param tree - the built tree.
+ * @returns the banner's text leaves, or an empty array when it is absent.
+ */
+function bannerTextOf(tree) {
+	const banner = collectElements(tree).find(
+		(node) => node?.props?.["data-ability-strip-banner"] !== undefined,
+	);
+	return banner === undefined ? [] : textOf(banner);
+}
 
 function findButton(node, label) {
   if (node === null || node === undefined || typeof node !== "object") return undefined;
@@ -508,8 +570,9 @@ const payloadOk = {
 // The resource plugin is mounted once for all servers, so it must never be
 // counted or listed as a server.
 const payloadNoResources = { ...payloadOk, inventory: { snapshot: { entries: [mcpEntry] } }, mcpResources: null };
-// A configured server whose tools never registered: present in the Loader,
-// absent from the registry. This is the case 有/无 must get right.
+// A configured server whose Loader row actually failed. This is independent
+// evidence and may open the fault dialog. An ACTIVE row with zero tools is a
+// different shape (case 4c): it may simply be restricted out of this agent's view.
 const payloadDisconnected = {
   ...payloadOk,
   tools: {
@@ -520,13 +583,28 @@ const payloadDisconnected = {
       { name: "read", description: "Read a file" },
       { name: "read_img", description: "Describe an image with the vision model" },
     ],
-    // A fault claim requires a CURRENT agent-scope answer: this fixture is the
-    // session's own view — its agent is live and simply registered no MCP tools.
     scope: "agent",
   },
+  inventory: { snapshot: { entries: [{ ...mcpEntry, fiberPhase: "failed", diagnostic: "connect ECONNREFUSED" }, resourcesEntry] } },
 };
 const okProps = { sessionId: "s1", load: async () => payloadOk };
 const disconnectedProps = { sessionId: "s1", load: async () => payloadDisconnected };
+// An active MCP row whose tools are absent from the agent view. `tools.restrict()`
+// can produce exactly this shape, so it must stay ambiguous, never a fault.
+const payloadRestricted = {
+  ...payloadOk,
+  tools: { ...payloadDisconnected.tools },
+  inventory: { snapshot: { entries: [mcpEntry, resourcesEntry] } },
+};
+const restrictedProps = { sessionId: "s1r", load: async () => payloadRestricted };
+// Inventory failed while the tool registry succeeded. The configuration count is
+// unknown; "未配置 / 已配置 0 个" would be a different, false claim.
+const payloadInventoryFailed = {
+  ...payloadOk,
+  inventory: { error: "inventory unavailable" },
+  inventoryState: "error",
+};
+const inventoryFailedProps = { sessionId: "s1i", load: async () => payloadInventoryFailed };
 // The deployment catalog: same emptiness, but it is NOT this session's view, so it
 // must never be rendered as current connectivity and must never raise a fault.
 const payloadGlobal = { ...payloadOk, tools: { ...payloadDisconnected.tools, scope: "global" } };
@@ -539,20 +617,21 @@ let text = textOf(tree);
 // The marks are icons only now: the dock is a shared row and every label cost the
 // width the numbers needed. Meaning survives through the glyph and an accessible
 // name, so that is what is pinned — plus the flat ban on word labels below.
-check(findByLabel(tree, "技能") !== undefined, "the skill mark must carry an accessible name");
+// The dock carries ONE mark now: the MCP answer. The skill count and the tool count
+// moved into the panel, so their marks must be ABSENT here — that absence is the
+// requirement itself, which is why it is asserted rather than assumed.
 check(findByLabel(tree, "MCP") !== undefined, "the MCP mark must carry an accessible name");
-// A pending read must not claim anything about the session: `scope` read off a
-// missing payload is undefined, which is not "agent" — that made the tooltip say
-// "no active agent" before the first answer arrived.
+// These three ask about the DOCK, so they use the bare names. Prefixing them with
+// 明细 here would make the assertion vacuous: a collapsed row has no panel, so
+// "no 技能 明细 anywhere" is true whether or not a skill mark is back on the dock.
+check(findByLabel(tree, "技能") === undefined, "the collapsed row must not carry a skill mark any more");
+check(findByLabel(tree, "工具") === undefined, "the collapsed row must not carry a tools mark any more");
+check(findByLabel(tree, "插件包") === undefined, "the collapsed row must not carry a bundles mark");
+// A pending read must not claim anything about the session.
 check(
-	(markTitle(tree, "工具") ?? "").includes("读取中"),
-	`a pending read must say 读取中, saw ${JSON.stringify(markTitle(tree, "工具"))}`,
-);
-check(
-	!(markTitle(tree, "工具") ?? "").includes("暂无活跃 agent"),
+	!text.some((leaf) => leaf.includes("暂无活跃 agent")),
 	"a pending read must not claim the session has no agent",
 );
-check(findByLabel(tree, "工具") !== undefined, "the tools mark must carry an accessible name");
 check(text.includes("…"), "first paint must show a pending placeholder");
 check(!text.includes("未连接"), "first paint must NOT claim MCP is disconnected before reading");
 // The strip carries no title word of its own; the two marks name themselves.
@@ -564,7 +643,9 @@ await settle();
 tree = render(okProps);
 log("case2 (loaded, collapsed)", tree);
 text = textOf(tree);
-check(text.includes("2"), "skill count 2 must render");
+// Only the MCP count is printed HERE now (2 registered tools); the skill count and
+// the tool total moved into the panel, and case 3 asserts them there.
+check(text.includes("2"), "the MCP mark must show its count");
 // No word labels anywhere in the collapsed row, by explicit request: the three
 // numbers sit next to their own icons instead of "skill 2" / "MCP 28" / "tools 40".
 check(!/\bskill\b/.test(text.join(" ")), "the collapsed row must not print the word skill");
@@ -578,10 +659,11 @@ check(!text.includes("未连接"), "a connected server must not read 未连接")
 check(!has(text, "已启用 · "), "the collapsed row must not print Loader phases");
 // The third mark: total tools offered, which is the whole point of asking "what
 // does the model actually get". It must not be the MCP subset repeated.
-check(text.includes("5"), "the tools mark must show the total, not the MCP subset");
+// The tool total must NOT be on the dock any more: it moved into the panel.
+check(!text.includes("5"), "the collapsed row must not print the tool total any more");
 // Collapsed must not build the detail trees: they are skipped for cost, since the
 // dock re-renders on every composer keystroke.
-check(!has(text, "插件包"), "collapsed must not build the bundles section");
+check(!has(text, "插件包 明细"), "collapsed must not build the bundles section");
 check(!has(text, "anti-process-theater"), "collapsed must not build skill rows");
 // Narrow layout guard. The composer dock is a shared flex row, so a full-width
 // claim here pushes every sibling widget and pulls the strip off to one side.
@@ -605,8 +687,58 @@ if (expand) expand.props.onClick();
 // the next case's state slot.
 await flush();
 tree = render(okProps);
+// The panel opens with EVERY row collapsed — the reader asked for the bodies
+// to be hidden until they click. The four summaries remain visible.
+for (const rowLabel of ["MCP", "技能", "工具", "插件包"]) {
+	check(
+		findByLabel(tree, `${rowLabel} 明细`)?.props?.["aria-expanded"] === false,
+		`the ${rowLabel} row must start collapsed`,
+	);
+}
+// Open all four so this case still covers what it always covered — the four
+// sections, their lists and their arithmetic.
+for (const rowLabel of ["MCP", "技能", "工具", "插件包"]) {
+	expandRow(tree, rowLabel);
+	await flush();
+	tree = render(okProps);
+}
 log("case3 (expanded)", tree);
 text = textOf(tree);
+// The status banner must never state "0 enabled clients" while the panel below
+// lists observed MCP tools — that self-contradiction is exactly what the reader
+// reported. The note may only say what the registry proves.
+const case3Banner = bannerTextOf(tree);
+// Every sentence on the status surfaces must be a claim the host actually
+// supplies. Disclaimers like "其余连接状态未知" name nothing observable —
+// there is no per-server connection signal in any payload — so they are noise
+// dressed as a status. They must not appear on the banner, the MCP row tooltip,
+// or the dock mark tooltip.
+check(
+	!case3Banner.some((leaf) => leaf.includes("已启用客户端")),
+	`the status note must not contradict the observed tool list, saw ${JSON.stringify(case3Banner)}`,
+);
+check(
+	case3Banner[0] === "已观察到 MCP 工具" && case3Banner.slice(1).every((leaf) => leaf === ""),
+	`an observed reading must state exactly the proven fact and nothing else, saw ${JSON.stringify(case3Banner)}`,
+);
+const case3McpNote = markTitle(tree, "MCP") ?? "";
+check(
+	!case3McpNote.includes("其余") && !case3McpNote.includes("未知") && !case3McpNote.includes("已启用客户端"),
+	`the MCP tooltip must not carry an unobservable disclaimer, saw ${JSON.stringify(case3McpNote)}`,
+);
+check(
+	has(text, "挂载、切换会话或预设、打开明细、点刷新"),
+	"the read-trigger sentence must list all four triggers, not only open/refresh",
+);
+check(
+	!has(text, "只在你打开明细或点刷新时重读"),
+	"the panel must not claim reads happen only on open/refresh",
+);
+// The four summary rows are what replaced the three collapsed marks: each states
+// its own count, so "how many" is still visible without opening every section.
+for (const rowLabel of ["MCP", "技能", "工具", "插件包"]) {
+	check(findByLabel(tree, `${rowLabel} 明细`) !== undefined, `the panel must carry a ${rowLabel} summary row`);
+}
 check(has(text, "anti-process-theater"), "expanded must list skill names");
 check(has(text, "/anti-process-theater"), "a skill name must render in composer form");
 check(has(text, "when a subagent flow looks staged"), "whenToUse must be shown when present");
@@ -640,8 +772,10 @@ check(
 	!has(text, "其余 2 个 MCP"),
 	"the MCP count must be counted, not derived by subtracting from the total",
 );
+// The scope now lives in the summary row's tooltip, which is where the old chip's
+// tooltip was: opening the panel moved the sentence, not the claim.
 check(
-  has(text, "本会话 agent 视图"),
+  (markTitle(tree, "工具 明细") ?? "").includes("本会话 agent 视图"),
   "an agent-scoped answer must name its scope, because that is the view with restrictions applied",
 );
 // The section reads the REGISTRY, so it must say that a request-level filter is
@@ -680,9 +814,13 @@ const legacyShapeProps = {
 {
   mount(legacyShapeProps);
   await settle();
-  const legacyTree = render(legacyShapeProps);
-  const openLegacy = findButton(legacyTree, "明细");
+  const openLegacy = findButton(render(legacyShapeProps), "明细");
   if (openLegacy) openLegacy.props.onClick();
+  await flush();
+  // Every row starts collapsed; open MCP then tools to reach the bare name.
+  expandRow(render(legacyShapeProps), "MCP");
+  await flush();
+  expandRow(render(legacyShapeProps), "工具");
   await flush();
   const legacyText = textOf(render(legacyShapeProps));
   check(has(legacyText, "read_file"), "a bare tool name from an older host must still render");
@@ -715,10 +853,9 @@ check(!text.includes("未连接"), "a failed registry read must not be reported 
 check(findDialog(render(badProps)) === undefined, "a failed registry read must NOT be called a fault");
 check(!has(text, "资源工具"), "a failed registry read must not invent a resource line");
 
-// --- Case 4b: configured server whose tools never registered -------------
-// The fault case, and the reason this plugin exists: the Loader carries the row
-// and marks it enabled, but no `mcp__local__*` tool is registered. The reader
-// must be told, not left to discover it.
+// --- Case 4b: a configured MCP client actually failed to load ---------------
+// Independent evidence: the Loader row reached `failed`. Unlike an active row with
+// zero tools, this is not ambiguous with `tools.restrict()`.
 mount(disconnectedProps);
 await settle();
 // The fault effect is keyed on the payload-derived fault key, so it first runs on
@@ -729,17 +866,24 @@ await settle();
 // One more render shows the committed `alertOpen: true`.
 render(disconnectedProps);
 text = textOf(render(disconnectedProps));
-log("case4b (configured but disconnected)", render(disconnectedProps));
-check(mcpStateOf(render(disconnectedProps)).includes("连接故障"), "a configured server with no registered tools must claim 连接故障");
-check(!text.includes("未连接"), "a real fault must not be softened to 未连接");
-check(mcpStateOf(render(disconnectedProps)).includes("连接故障"), "a configured-but-disconnected server must claim 连接故障");
+log("case4b (MCP client load failed)", render(disconnectedProps));
+check(mcpStateOf(render(disconnectedProps)).includes("客户端加载失败"), "a failed Loader row must claim 客户端加载失败");
+check(!text.includes("未连接"), "a real Loader failure must not be softened to 未连接");
 // The dialog must open by itself — this is the whole point of the feature.
 const dialogNode = findDialog(render(disconnectedProps));
-check(dialogNode !== undefined, "the fault dialog must open on its own when a configured server registers no tools");
-check(dialogNode?.props?.["aria-label"] === "MCP 连接故障", "the dialog must be titled as a fault");
+check(dialogNode !== undefined, "the fault dialog must open on its own when a configured client fails to load");
+check(dialogNode?.props?.["aria-label"] === "MCP 客户端加载失败", "the dialog must be titled as a Loader failure");
 const dialogText = dialogNode === undefined ? [] : textOf(dialogNode.children);
-check(has(dialogText, "没有任何一个注册了工具"), "the dialog must state the fault plainly");
-check(has(dialogText, "mcp-local"), "the dialog must name the affected servers");
+check(has(dialogText, "加载失败"), "the dialog must state the fault plainly");
+check(
+	has(dialogText, "connect ECONNREFUSED"),
+	"the host's diagnostic must be rendered instead of claiming the page cannot show it",
+);
+check(
+	!has(dialogText, "宿主日志") && !has(dialogText, "diagnostic") && !has(dialogText, "这次没有返回失败原因") && !has(dialogText, "这次没有给出失败原因"),
+	"the dialog must not push the error to the log or expose internal field names",
+);
+check(has(dialogText, "mcp-local"), "the dialog must name the affected client");
 check(has(dialogText, "知道了"), "the dialog must be dismissible");
 // The bundle draws its own controls now, so the icon has to be real svg markup and
 // a call site's colour override has to survive the component: an icon that drops
@@ -753,24 +897,378 @@ check(
 const expand4b = findButton(render(disconnectedProps), "明细");
 if (expand4b) expand4b.props.onClick();
 await flush();
+expandRow(render(disconnectedProps), "MCP");
+await flush();
 text = textOf(render(disconnectedProps));
-check(has(text, "没有 MCP 服务器注册工具"), "the panel must state that no server registered tools");
-check(has(text, "已配置 1 个客户端条目"), "the configured row must still be listed apart");
+check(has(text, "Loader 配置：") && has(text, "mcp-local"), "the failed row must still be listed apart");
+
+// Open the panel: the banner is inside it, and so is every count.
+const bannerOpener = openDetail(disconnectedProps);
+if (bannerOpener) await flush();
+const bannerText = bannerTextOf(render(disconnectedProps));
+check(
+	bannerText[0] === "MCP 客户端加载失败",
+	`the status banner's state word must name the Loader failure exactly, saw ${JSON.stringify(bannerText)}`,
+);
+check(
+	bannerText.some((leaf) => leaf.includes("查看原因")),
+	"the banner must offer a way back to the explanation",
+);
 
 // The fault dialog has a keyboard-reachable equivalent inside the panel: the row
 // toggle is one button and the chip click is mouse-only, so a keyboard reader who
 // dismissed the dialog needs a real button here to reopen it.
-// The panel is one of possibly two dialogs (the fault Modal may be open); the
-// whole tree is what counts here — the button must exist somewhere.
+expandRow(render(disconnectedProps), "MCP");
+await flush();
 check(
 	has(textOf(render(disconnectedProps)), "查看故障原因"),
 	"the panel must offer a real button to reopen the fault dialog",
 );
 
+// --- Case 4c: active row + zero agent-visible MCP tools is NOT a fault -------
+// This is the `tools.restrict()` shape. The strip cannot distinguish it from a
+// connection failure with the data it has, so it must say "unknown", not accuse.
+{
+	mount(restrictedProps);
+	await settle();
+	render(restrictedProps);
+	await settle();
+	render(restrictedProps);
+	const restrictedTree = render(restrictedProps);
+	check(
+		(mcpStateOf(restrictedTree) ?? "").includes("可能未连接，也可能被本会话的工具限制挡住"),
+		"an active row with no agent-visible MCP tools must stay ambiguous",
+	);
+	check(findDialog(restrictedTree) === undefined, "tools.restrict() must not open the fault dialog");
+	openDetail(restrictedProps);
+	await flush();
+	check(
+		bannerTextOf(render(restrictedProps)).some((leaf) => leaf.includes("本会话视图里没有 MCP 工具")),
+		"the banner must state the ambiguous empty view without calling it a fault",
+	);
+}
+
+// --- Case 4d: inventory failed while tools succeeded ------------------------
+// The configuration is unknown. The tool count remains independently readable,
+// but no UI surface may conclude "未配置" or "已配置 0 个".
+{
+	mount(inventoryFailedProps);
+	await settle();
+	render(inventoryFailedProps);
+	await settle();
+	render(inventoryFailedProps);
+	const inventoryTree = render(inventoryFailedProps);
+	check(
+		(mcpStateOf(inventoryTree) ?? "").includes("MCP 配置读取失败"),
+		"an inventory failure must be reported as a configuration read failure",
+	);
+	check(findDialog(inventoryTree) === undefined, "an inventory failure must not open the MCP fault dialog");
+	openDetail(inventoryFailedProps);
+	await flush();
+	expandRow(render(inventoryFailedProps), "MCP");
+	await flush();
+	const inventoryText = textOf(render(inventoryFailedProps));
+	check(has(inventoryText, "MCP 配置读取失败"), "the banner must name the inventory failure");
+	check(!has(inventoryText, "未配置 MCP"), "inventory failure must not be collapsed to 未配置");
+	check(!has(inventoryText, "已配置 0 个客户端"), "inventory failure must not print a zero configuration count");
+	check(has(inventoryText, "2 个工具"), "the independent tool reading must survive the inventory failure");
+}
+
+// --- Case 4e: one connected server must not mask another failed client -------
+{
+	const failedEntry = { ...mcpEntry, entryId: "include:broken", fiberPhase: "failed" };
+	const mixedProps = {
+		sessionId: "s-mixed",
+		load: async () => ({
+			...payloadOk,
+			inventory: { snapshot: { entries: [mcpEntry, failedEntry, resourcesEntry] } },
+		}),
+	};
+	mount(mixedProps);
+	await settle();
+	render(mixedProps);
+	await settle();
+	render(mixedProps);
+	const mixedTree = render(mixedProps);
+	check(
+		(markTitle(mixedTree, "MCP") ?? "").includes("MCP 客户端加载失败"),
+		"a failed client must win over an observed connected server in the dock tooltip",
+	);
+	check(
+		!/\d/.test(textOf(findByLabel(mixedTree, "MCP") ?? []).join("")),
+		"a failed client must suppress the dock's green success count even when another server has tools",
+	);
+	openDetail(mixedProps);
+	await flush();
+	check(
+		bannerTextOf(render(mixedProps))[0] === "MCP 客户端加载失败",
+		"the banner must report the mixed-state failure, not overall success",
+	);
+	check(
+		has(textOf(render(mixedProps)), "1 个客户端加载失败 · 当前读数 2 个工具"),
+		"the MCP summary must state both the failure and the independently observed tools",
+	);
+}
+
+// --- Case 4f: a whole refresh failure must invalidate the old success state ---
+{
+	let reads = 0;
+	const refreshFailProps = {
+		sessionId: "s-refresh-fail",
+		load: async () => {
+			reads += 1;
+			if (reads === 1) return payloadOk;
+			throw new Error("refresh down");
+		},
+	};
+	mount(refreshFailProps);
+	await settle();
+	openDetail(refreshFailProps);
+	await flush();
+	await settle();
+	const failedTree = render(refreshFailProps);
+	check(
+		(markTitle(failedTree, "MCP") ?? "").includes("本次读取失败"),
+		"a failed refresh must replace the dock's old current-success claim",
+	);
+	check(
+		!/\d/.test(textOf(findByLabel(failedTree, "MCP") ?? []).join("")),
+		"a failed refresh must not leave the old green count on the dock",
+	);
+	check(
+		bannerTextOf(failedTree)[0] === "本次读取失败",
+		"the panel banner must say the refresh failed even when an old payload is retained",
+	);
+	check(
+		has(textOf(failedTree), "本次读取失败"),
+		"the MCP summary must not keep presenting the old payload as current",
+	);
+	// The old payload must be hidden from the panel entirely, not merely relabelled:
+	// its tool names and skill names must not survive a failed re-read. Every row
+	// starts collapsed now, so open them — a hidden row would make this vacuous.
+	openDetail(refreshFailProps);
+	await flush();
+	expandRow(render(refreshFailProps), "MCP");
+	expandRow(render(refreshFailProps), "工具");
+	expandRow(render(refreshFailProps), "技能");
+	await flush();
+	const failedPanel = render(refreshFailProps);
+	check(
+		!has(textOf(failedPanel), "read_file") && !has(textOf(failedPanel), "/anti-process-theater"),
+		"a failed re-read must hide the previous payload's tool and skill names",
+	);
+	// Retry must NOT resurrect the last good payload before a new success lands.
+	// A mere transition into loading would put the old green count back on screen.
+	const retryingTree = render(refreshFailProps);
+	check(
+		(markTitle(retryingTree, "MCP") ?? "").includes("本次读取失败"),
+		"entering a retry must keep the failed state, not show the last good reading as current",
+	);
+}
+
+// --- Case 4f2: preset switch invalidates the previous preset's reading ------
+{
+	let tick = 0;
+	let loads = 0;
+	const switchingProps = {
+		sessionId: "s-switch",
+		useProjection: () => (tick === 0 ? "preset-a" : "preset-b"),
+		// First read succeeds. After the preset switch the re-read stays in flight,
+		// so the old payload must not be presented as the new preset's reading.
+		load: async () => {
+			loads += 1;
+			if (loads === 1) return payloadOk;
+			return new Promise(() => {});
+		},
+	};
+	mount(switchingProps);
+	await settle();
+	check(
+		(markTitle(render(switchingProps), "MCP") ?? "").includes("已观察到"),
+		`first preset must render its own reading, saw ${JSON.stringify(markTitle(render(switchingProps), "MCP"))}`,
+	);
+	tick = 1;
+	render(switchingProps); // preset changes without a new successful read
+	await settle();
+	const switched = render(switchingProps);
+	check(
+		(markTitle(switched, "MCP") ?? "").includes("当前配置读数未就绪"),
+		"a preset switch must mark the previous preset's reading as stale until a new read lands",
+	);
+	check(
+		!/\d/.test(textOf(findByLabel(switched, "MCP") ?? []).join("")),
+		"the stale preset reading must not keep a green current count on the dock",
+	);
+	openDetail(switchingProps);
+	await flush();
+	const switchedPanel = render(switchingProps);
+	check(
+		has(textOf(switchedPanel), "配置已切换"),
+		"the panel summary must state that the configuration changed while the new reading is pending",
+	);
+}
+
+// --- Case 4f3: a Loader failure outranks stale/global tool readings ----------
+{
+	for (const scope of ["global", "agent"]) {
+		const staleFlag = scope === "agent" ? { stale: true, recordedAt: new Date(Date.now() - 5 * 60000).toISOString() } : {};
+		const props = {
+			sessionId: `s-failed-${scope}`,
+			load: async () => ({
+				...payloadOk,
+				tools: { servers: [], totalTools: 0, local: [], scope, ...staleFlag },
+				inventory: { snapshot: { entries: [{ ...mcpEntry, fiberPhase: "failed" }, resourcesEntry] } },
+			}),
+		};
+		mount(props);
+		await settle();
+		render(props);
+		await settle();
+		render(props);
+		const tree = render(props);
+		check(
+			(markTitle(tree, "MCP") ?? "").includes("MCP 客户端加载失败"),
+			`an independent Loader failure must not be suppressed by a ${scope} reading`,
+		);
+		check(findDialog(tree) !== undefined, `the fault dialog must still open for a ${scope} reading`);
+		openDetail(props);
+		await flush();
+		const panel = render(props);
+		check(
+			has(textOf(panel), scope === "global" ? "部署级注册表" : "上次活跃时"),
+			`the ${scope} qualifier must remain visible alongside the failure`,
+		);
+	}
+}
+
+// --- Case 4g: preset-only MCP rows and resource phase ------------------------
+{
+	const presetResource = { ...resourcesEntry, entryId: "mcp-resources", fiberPhase: "loading" };
+	const presetProps = {
+		sessionId: "s-preset",
+		useProjection: () => "preset-a",
+		load: async () => ({
+			...payloadOk,
+			tools: { servers: [], totalTools: 3, local: payloadOk.tools.local, scope: "agent" },
+			inventory: {
+				snapshot: {
+					entries: [],
+					agentPresets: [{
+						id: "preset-a",
+						isDefault: false,
+						rows: [{ ...mcpEntry, entryId: "mcp-preset", fiberPhase: "failed" }, presetResource],
+					}],
+				},
+			},
+		}),
+	};
+	mount(presetProps);
+	await settle();
+	render(presetProps);
+	await settle();
+	render(presetProps);
+	check(
+		(markTitle(render(presetProps), "MCP") ?? "").includes("MCP 客户端加载失败"),
+		"a failed MCP row that exists only in the selected preset must still raise a fault",
+	);
+	openDetail(presetProps);
+	await flush();
+	expandRow(render(presetProps), "MCP");
+	await flush();
+	const presetText = textOf(render(presetProps));
+	check(has(presetText, "当前 preset 定义（preset-a）"), "the panel must name the selected preset definition without an unverifiable revision caveat");
+	check(has(presetText, "资源工具：加载中"), "enabled-but-loading resources must not be called mounted");
+	check(!has(presetText, "资源工具：已挂载"), "resource phase must not be inferred from enabled alone");
+}
+
+// --- Case 4h: undefined preset projection is not the default preset ----------
+{
+	const roster = {
+		snapshot: {
+			entries: [],
+			agentPresets: [{ id: "default-a", isDefault: true, rows: [{ ...mcpEntry, entryId: "mcp-default", fiberPhase: "failed" }] }],
+		},
+	};
+	const unreadyProps = {
+		sessionId: "s-preset-unready",
+		useProjection: () => undefined,
+		load: async () => ({ ...payloadOk, tools: { servers: [], totalTools: 0, local: [], scope: "agent" }, inventory: roster }),
+	};
+	mount(unreadyProps);
+	await settle();
+	render(unreadyProps);
+	await settle();
+	render(unreadyProps);
+	check(
+		(markTitle(render(unreadyProps), "MCP") ?? "").includes("MCP 配置未知"),
+		"an undefined agentPreset projection must not silently select the default preset",
+	);
+	check(findDialog(render(unreadyProps)) === undefined, "an unready preset projection must not raise a fault from the default roster");
+
+	const defaultProps = {
+		sessionId: "s-preset-default",
+		useProjection: () => null,
+		load: async () => ({ ...payloadOk, tools: { servers: [], totalTools: 0, local: [], scope: "agent" }, inventory: roster }),
+	};
+	mount(defaultProps);
+	await settle();
+	render(defaultProps);
+	await settle();
+	render(defaultProps);
+	check(
+		(markTitle(render(defaultProps), "MCP") ?? "").includes("MCP 客户端加载失败"),
+		"an explicit null preset projection must select the unique default preset",
+	);
+	openDetail(defaultProps);
+	await flush();
+	expandRow(render(defaultProps), "MCP");
+	await flush();
+	check(
+		has(textOf(render(defaultProps)), "按当前 default 推断（default-a）"),
+		"the panel must label default selection as inferred, not historically exact",
+	);
+}
+
+// --- Case 4i: broken preset audit can coexist with mounted rows --------------
+{
+	const brokenProps = {
+		sessionId: "s-preset-broken",
+		useProjection: () => "preset-broken",
+		load: async () => ({
+			...payloadOk,
+			tools: { servers: [], totalTools: 0, local: [], scope: "agent" },
+			inventory: {
+				snapshot: {
+					entries: [],
+					agentPresets: [{
+						id: "preset-broken",
+						isDefault: false,
+						broken: "waiting for host service",
+						rows: [{ ...mcpEntry, entryId: "mcp-broken", fiberPhase: "failed" }],
+					}],
+				},
+			},
+		}),
+	};
+	mount(brokenProps);
+	await settle();
+	render(brokenProps);
+	await settle();
+	render(brokenProps);
+	check(
+		(markTitle(render(brokenProps), "MCP") ?? "").includes("配置审计：waiting for host service"),
+		"a broken preset audit must be surfaced without discarding its mounted rows",
+	);
+	check(
+		(markTitle(render(brokenProps), "MCP") ?? "").includes("MCP 客户端加载失败"),
+		"a failed row in a broken-but-mounted preset must still be independent failure evidence",
+	);
+}
+
 // --- Case 5: empty but successful ----------------------------------------
 // No MCP configured at all. This is NOT a fault: nagging about a feature the
 // reader does not use is noise, and noise gets a plugin uninstalled.
-const emptyProps = { sessionId: "s3", load: async () => ({ ...payloadOk, tools: { servers: [], totalTools: 0 }, inventory: { snapshot: { entries: [] } }, mcpRows: [], mcpResources: null }) };
+const emptyProps = { sessionId: "s3", load: async () => ({ ...payloadOk, tools: { servers: [], totalTools: 0, scope: "agent" }, inventory: { snapshot: { entries: [] } } }) };
 mount(emptyProps);
 await settle();
 // Full commit sequence: a negative check that never reaches the commit stage
@@ -780,15 +1278,15 @@ await settle();
 render(emptyProps);
 text = textOf(render(emptyProps));
 check(
-	mcpStateOf(render(emptyProps)).includes("部署级注册表"),
-	"a deployment-scope empty read must say which view it is, not claim this session is disconnected",
+	mcpStateOf(render(emptyProps)).includes("未配置 MCP"),
+	"a current agent-scope empty read with no configured rows must say 未配置 MCP",
 );
 check(
 	!mcpStateOf(render(emptyProps)).includes("未连接"),
-	"a deployment-scope read must not claim 未连接 about the session",
+	"an unconfigured profile must not be called disconnected",
 );
 check(findDialog(render(emptyProps)) === undefined, "no MCP configured must NOT open the fault dialog");
-check(!text.includes("连接故障"), "no MCP configured must NOT read 连接故障");
+check(!text.includes("客户端加载失败"), "no MCP configured must NOT read 客户端加载失败");
 
 // --- Case 5a: every MCP row disabled -------------------------------------
 // Configured but deliberately switched off is also not a fault.
@@ -796,10 +1294,8 @@ const disabledProps = {
   sessionId: "s3a",
   load: async () => ({
     ...payloadOk,
-    tools: { servers: [], totalTools: 0 },
+    tools: { servers: [], totalTools: 0, scope: "agent" },
     inventory: { snapshot: { entries: [{ ...mcpEntry, enabled: false }] } },
-    mcpRows: [{ ...mcpEntry, enabled: false }],
-    mcpResources: null,
   }),
 };
 mount(disabledProps);
@@ -810,8 +1306,12 @@ render(disabledProps);
 text = textOf(render(disabledProps));
 check(findDialog(render(disabledProps)) === undefined, "a disabled MCP row must NOT open the fault dialog");
 check(
-	!mcpStateOf(render(disabledProps)).includes("连接故障"),
-	"a disabled MCP row must not be a fault",
+	mcpStateOf(render(disabledProps)).includes("MCP 已全部停用"),
+	"an all-disabled profile must say 已全部停用, not 未配置",
+);
+check(
+	!mcpStateOf(render(disabledProps)).includes("未配置 MCP"),
+	"configured-but-disabled must not be collapsed to 未配置",
 );
 
 // --- Case 5a2: registry read failed, rows enabled ------------------------
@@ -841,12 +1341,15 @@ mount(skillsBadProps);
 await settle();
 text = textOf(render(skillsBadProps));
 log("case5b (skills failed)", render(skillsBadProps));
-check(skillStateOf(render(skillsBadProps)).includes("读取失败"), "a failed skills read must report 读取失败 (tooltip; the row is icons-only)");
 check(mcpStateOf(render(skillsBadProps)).length > 0, "a skills failure must not blank the MCP mark");
 const expand5b = findButton(render(skillsBadProps), "明细");
 if (expand5b) expand5b.props.onClick();
 await flush();
+// The row states the failure itself; its body names the Remote that failed.
+expandRow(render(skillsBadProps), "技能");
+await flush();
 text = textOf(render(skillsBadProps));
+check(has(text, "读取失败"), "a failed skills read must report 读取失败 on its summary row");
 check(has(text, "skills/list 读取失败"), "the expanded skills block must name its failing Remote");
 
 // --- Case 5c: bundles read failed ----------------------------------------
@@ -859,6 +1362,10 @@ await settle();
 render(bundlesBadProps);
 const expand5c = findButton(render(bundlesBadProps), "明细");
 if (expand5c) expand5c.props.onClick();
+await flush();
+// The failure sentence lives in the bundle row's body: the row itself states
+// 读取失败 as its summary, and the body names the Remote that failed.
+expandRow(render(bundlesBadProps), "插件包");
 await flush();
 text = textOf(render(bundlesBadProps));
 log("case5c (bundles failed)", render(bundlesBadProps));
@@ -877,10 +1384,8 @@ check(text.some((t) => t.includes("读取失败：network down")), "a thrown loa
 	// Each mark turns into the failure glyph instead of a forever-pending ellipsis.
 	check(!text.includes("…"), "a thrown load must not leave the chips on a forever-pending ellipsis");
 	check(
-		findByLabel(render(throwProps), "技能") !== undefined &&
-			findByLabel(render(throwProps), "MCP") !== undefined &&
-			findByLabel(render(throwProps), "工具") !== undefined,
-		"all three marks must still exist after a thrown load",
+		findByLabel(render(throwProps), "MCP") !== undefined,
+		"the one remaining mark must still exist after a thrown load",
 	);
 
 // --- Case 7: no timer, no stream, one read on mount ----------------------
@@ -1035,25 +1540,20 @@ let transitionCalls = 0;
 const transitionProps = {
 	sessionId: "s-live-to-stale",
 	load: async () => {
-		// The host answers live on the first read and from memory afterwards.
+		// Live for the mount read AND the panel-open read, then the agent is gone and
+		// the Host answers from its remembered reading.
 		transitionCalls += 1;
-		return transitionCalls === 1 ? livePayload : stalePayload;
+		return transitionCalls <= 2 ? livePayload : stalePayload;
 	},
 };
 {
 	mount(transitionProps);
 	await settle();
 	await flush();
-	// State 1: the agent is alive, so the chip states the live total.
-	const liveTree = render(transitionProps);
-	check(
-		(markTitle(liveTree, "工具") ?? "").includes("本会话 agent"),
-		`the first read must render as live, saw ${JSON.stringify(markTitle(liveTree, "工具"))}`,
-	);
-	// Opening the panel is the user action that triggers the silent re-read.
-	const openRow = findByLabel(liveTree, "展开明细");
-	check(openRow !== undefined, "the collapsed row must be found before opening");
-	openRow?.props?.onClick?.();
+	// State 1: the agent is alive. The live/stale qualifier now lives on the summary
+	// row, so the panel has to be open to read it — and opening it is the second
+	// read, which this fixture still answers live.
+	openDetail(transitionProps);
 	await flush();
 	await settle();
 	await flush();
@@ -1061,16 +1561,33 @@ const transitionProps = {
 		transitionCalls >= 2,
 		`opening the panel must issue a second read, saw ${transitionCalls} call(s)`,
 	);
+	const liveTitle = markTitle(render(transitionProps), "工具 明细") ?? "";
+	check(
+		liveTitle.includes("本会话 agent"),
+		`the first read must render as live, saw ${JSON.stringify(liveTitle)}`,
+	);
+	// The refresh control is the trigger that reaches a stale answer: the agent has
+	// been released and the Host now answers from memory.
+	const refresh = findByLabel(render(transitionProps), "刷新能力信息");
+	check(refresh !== undefined, "the panel must offer a refresh control");
+	refresh?.props?.onClick?.();
+	await flush();
+	await settle();
+	await flush();
 	// State 2: same mount, same component instance — the answer is now a past one.
 	const staleTree = render(transitionProps);
-	const staleTitle = markTitle(staleTree, "工具") ?? "";
+	const staleTitle = markTitle(staleTree, "工具 明细") ?? "";
 	check(
 		staleTitle.includes("上次活跃时"),
-		`a live->stale transition must reach the collapsed chip, saw ${JSON.stringify(staleTitle)}`,
+		`a live->stale transition must reach the summary row, saw ${JSON.stringify(staleTitle)}`,
 	);
 	check(
 		staleTitle.includes("当前无活跃 agent"),
-		"the stale chip must say the agent is gone, not merely show an old number",
+		"the stale row must say the agent is gone, not merely show an old number",
+	);
+	check(
+		textOf(findByLabel(staleTree, "工具 明细") ?? []).join("").includes("上次活跃时"),
+		"the row's own summary must date the number, not only its tooltip",
 	);
 	// The MCP mark obeys the same rule: a remembered answer is not current state.
 	const staleMcp = textOf(findByLabel(staleTree, "MCP") ?? []).join("");
@@ -1078,21 +1595,23 @@ const transitionProps = {
 		!/\d/.test(staleMcp),
 		`a remembered MCP answer must not print a live-looking count, saw ${JSON.stringify(staleMcp)}`,
 	);
-	// The panel dates the reading rather than implying it is now.
-	const stalePanel = textOf(staleTree);
+	// The panel dates the reading rather than implying it is now, and says what the
+	// remembered list is NOT.
+	expandRow(staleTree, "工具");
+	await flush();
+	const stalePanel = textOf(render(transitionProps));
 	check(has(stalePanel, "上次活跃时"), "the open panel must date the remembered reading");
 	check(
 		has(stalePanel, "不是现在的部署注册表"),
 		"the panel must say the remembered list is not the deployment catalog",
 	);
-	// A second silent read keeps the same answer: the transition is idempotent.
+	// A second read keeps the same answer: the transition is idempotent.
 	const callsBefore = transitionCalls;
-	const rowAgain = findByLabel(render(transitionProps), "收起明细");
-	rowAgain?.props?.onClick?.();
+	findByLabel(render(transitionProps), "刷新能力信息")?.props?.onClick?.();
 	await flush();
 	await settle();
 	check(
-		(markTitle(render(transitionProps), "工具") ?? "").includes("上次活跃时"),
+		(markTitle(render(transitionProps), "工具 明细") ?? "").includes("上次活跃时"),
 		"re-reading a stale answer must not flip it back to looking live",
 	);
 	check(transitionCalls >= callsBefore, "the close/reopen cycle must stay coherent");
@@ -1131,7 +1650,7 @@ const transitionProps = {
 	);
 	// And the strip's own state must survive the panel's render.
 	check(
-		(markTitle(tree, "工具") ?? "").includes("本会话 agent"),
+		(markTitle(tree, "工具 明细") ?? "").includes("本会话 agent"),
 		"rendering the panel must not disturb the strip's payload",
 	);
 }
@@ -1146,7 +1665,7 @@ const transitionProps = {
 	const faultPayload = {
 		...payloadOk,
 		tools: { ...payloadOk.tools, servers: [], totalTools: 3, scope: "agent" },
-		mcpRows: [{ ...mcpEntry, fiberPhase: "active", enabled: true }],
+		inventory: { snapshot: { entries: [{ ...mcpEntry, fiberPhase: "failed", enabled: true }, resourcesEntry] } },
 	};
 	const faultProps = { sessionId: "s-fault-click", load: async () => faultPayload };
 	mount(faultProps);
@@ -1154,7 +1673,7 @@ const transitionProps = {
 	await flush();
 	const faultTree = render(faultProps);
 	check(
-		(markTitle(faultTree, "MCP") ?? "").includes("连接故障"),
+		(markTitle(faultTree, "MCP") ?? "").includes("客户端加载失败"),
 		`a configured server with no tools must raise a fault, saw ${JSON.stringify(markTitle(faultTree, "MCP"))}`,
 	);
 	// The dialog opens by itself the first time the fault is observed, so close it
@@ -1177,7 +1696,7 @@ const transitionProps = {
 			typeof node?.props?.onClick === "function" &&
 			node?.type === "span" &&
 			typeof node?.props?.title === "string" &&
-			node.props.title.includes("MCP 连接故障"),
+			node.props.title.includes("MCP 客户端加载失败"),
 	);
 	check(clickable !== undefined, "the fault mark must carry a click handler");
 	if (clickable !== undefined) {
@@ -1218,17 +1737,23 @@ const transitionProps = {
 	const opener = findButton(render(failedSkillsProps), "明细");
 	opener?.props?.onClick?.();
 	await flush();
-	const tree = render(failedSkillsProps);
-	const text = textOf(tree);
+	// The row states the failure itself; opening it names the Remote that failed.
+	expandRow(render(failedSkillsProps), "技能");
+	await flush();
+	const text = textOf(render(failedSkillsProps));
 	check(has(text, "skills/list 读取失败"), "the failed read must state its reason");
-	// The heading badge is a Tag carrying the count; with no count there is no Tag.
-	const heading = collectElements(tree).find((node) =>
-		collectElements(node).some((inner) => inner === "技能"),
-	);
-	const badges = collectElements(heading).filter((node) => node?.type === ui.Tag);
+	// A failed read carries NO count: "could not read" is not "there are none".
+	//
+	// This used to be asserted by comparing `node.type === ui.Tag`. That comparison
+	// was vacuously true — the stub re-creates the Tag function on every property
+	// read, so the type never matched and the assertion could not fail. Reading the
+	// rendered text instead makes it a real claim.
+	const skillsRow = findByLabel(render(failedSkillsProps), "技能 明细");
+	const skillsRowText = textOf(skillsRow ?? []).join("");
+	check(skillsRowText.includes("读取失败"), "a failed skills read must say 读取失败 on its row");
 	check(
-		badges.length === 0,
-		`a failed skills read must not print a count badge, saw ${JSON.stringify(badges.map((b) => textOf(b)))}`,
+		!/\d/.test(skillsRowText),
+		`a failed skills read must not print a count, saw ${JSON.stringify(skillsRowText)}`,
 	);
 }
 
@@ -1251,6 +1776,9 @@ const transitionProps = {
 	await flush();
 	const opener = findButton(render(unknownProps), "明细");
 	opener?.props?.onClick?.();
+	await flush();
+	// The rows live in the tools section, which starts collapsed.
+	expandRow(render(unknownProps), "工具");
 	await flush();
 	check(
 		has(textOf(render(unknownProps)), "参数体量未知"),
@@ -1291,6 +1819,14 @@ const transitionProps = {
 	openRow?.props?.onClick?.();
 	await flush();
 	await settle();
+	// Both rows must be open for the names below to be in the tree at all: every
+// row starts collapsed now, so both are opened here so the "all four before
+// filtering" claim can be made. They are then collapsed again deliberately,
+// because the search has to prove it opens them by itself.
+	expandRow(render(bothProps), "MCP");
+	await flush();
+	expandRow(render(bothProps), "工具");
+	await flush();
 	const beforeTree = render(bothProps);
 	const box = findByLabel(beforeTree, "搜索工具");
 	check(box !== undefined, "the panel must offer a search box");
@@ -1306,9 +1842,38 @@ const transitionProps = {
 		["bash", "read", "query", "ping"].every((name) => before.includes(name)),
 		`before the query all four tools must show, saw ${JSON.stringify(before)}`,
 	);
+	// Collapse both rows, so the next assertion is about the filter's own doing.
+	collapseRow(render(bothProps), "MCP");
+	collapseRow(render(bothProps), "工具");
+	await flush();
+	check(
+		findByLabel(render(bothProps), "工具 明细")?.props?.["aria-expanded"] === false,
+		"the tools row must be collapsed before the search owns opening it",
+	);
+	check(
+		findByLabel(render(bothProps), "MCP 明细")?.props?.["aria-expanded"] === false,
+		"the MCP row must be collapsed before the search owns opening it",
+	);
 	if (box !== undefined) {
 		box.props.onChange({ target: { value: "command" } });
+		// The hook stub only queues effects on a render and only runs them on
+		// `settle`. Typing therefore has to be followed by both, or the effect that
+		// opens the filtered rows would never execute in this harness — and the
+		// assertion below would fail for the stub's sake, not the component's.
+		render(bothProps);
+		await settle();
 		await flush();
+		render(bothProps);
+		// A query forces both filtered rows open: a filter whose matches sit behind a
+		// collapsed row is a filter the reader cannot watch working.
+		check(
+			findByLabel(render(bothProps), "工具 明细")?.props?.["aria-expanded"] === true,
+			"a search must open the tools row it filters",
+		);
+		check(
+			findByLabel(render(bothProps), "MCP 明细")?.props?.["aria-expanded"] === true,
+			"a search must keep the MCP row open",
+		);
 		const after = toolNamesOf(render(bothProps));
 		check(
 			after.includes("bash") && after.includes("query"),
@@ -1522,23 +2087,26 @@ const chipGlyph = (tree) => {
 // The host reads `tools.schemas(agent)`, and an agent exists only while its session
 // is live in the Host process. After a restart the fallback is the deployment
 // catalog; printing that count where the session's count belongs is precisely the
-// misreport the reader hit, so the collapsed chip must show no number at all.
+// misreport the reader hit. The row therefore prints NO number for it — no summary
+// digit and no badge — and says which registry it is instead.
 {
 	mount(globalProps);
 	await settle();
+	openDetail(globalProps);
+	await flush();
 	const globalTree = render(globalProps);
-	const toolsChip = findByLabel(globalTree, "工具");
-	const chipText = textOf(toolsChip ?? []);
+	const toolsRow = findByLabel(globalTree, "工具 明细");
+	const rowText = textOf(toolsRow ?? []).join("");
 	check(
-		!/\d/.test(chipText.join("")),
-		`a global answer must not print a count, saw ${JSON.stringify(chipText)}`,
+		!/\d/.test(rowText),
+		`a global answer must not print a count on its row, saw ${JSON.stringify(rowText)}`,
 	);
+	check(rowText.includes("部署级注册表"), "the row must label the fallback for what it is");
 	check(
-		(markTitle(globalTree, "工具") ?? "").includes("暂无活跃 agent"),
-		"the chip must say WHY it has no number, not just omit it",
+		(markTitle(globalTree, "工具 明细") ?? "").includes("不是本会话的工具视图"),
+		`the row's tooltip must say WHY it has no number, saw ${JSON.stringify(markTitle(globalTree, "工具 明细"))}`,
 	);
-	const openGlobal = findButton(globalTree, "明细");
-	if (openGlobal) openGlobal.props.onClick();
+	expandRow(globalTree, "工具");
 	await flush();
 	const globalText = textOf(render(globalProps));
 	check(has(globalText, "没有活跃 agent"), "the panel must explain the missing agent");
@@ -1553,8 +2121,8 @@ const chipGlyph = (tree) => {
 // --- A remembered reading is shown as a reading, with its time -------------
 // The host remembers the last answer a live agent gave for a session, so a session
 // whose agent has been released still shows its own numbers instead of the
-// deployment catalog. Those numbers are no longer current, so the chip keeps them
-// muted and the tooltip and the panel both say when they were taken.
+// deployment catalog. Those numbers are no longer current, so the row dates them in
+// its summary AND says in its tooltip that the agent is gone.
 const recordedAt = new Date(Date.now() - 42 * 60000).toISOString();
 const staleProps = {
 	sessionId: "s-stale",
@@ -1566,66 +2134,81 @@ const staleProps = {
 {
 	mount(staleProps);
 	await settle();
+	openDetail(staleProps);
+	await flush();
 	const staleTree = render(staleProps);
-	const staleChip = findByLabel(staleTree, "工具");
-	const staleText = textOf(staleChip ?? []).join("");
-	check(staleText === "5", `a remembered reading must still show its number, saw ${JSON.stringify(staleText)}`);
+	const staleRow = findByLabel(staleTree, "工具 明细");
+	const staleRowText = textOf(staleRow ?? []).join("");
 	check(
-		(markTitle(staleTree, "工具") ?? "").includes("上次活跃时"),
+		staleRowText.includes("共 5 个"),
+		`a remembered reading must still show its number, saw ${JSON.stringify(staleRowText)}`,
+	);
+	check(
+		staleRowText.includes("上次活跃时"),
+		"the row's summary must date the number inline, not only in its tooltip",
+	);
+	check(
+		(markTitle(staleTree, "工具 明细") ?? "").includes("上次活跃时"),
 		"the tooltip must say the number is a past reading, not a current one",
 	);
 	check(
-		(markTitle(staleTree, "工具") ?? "").includes("42 分钟前"),
-		`the tooltip must say how old it is, saw ${JSON.stringify(markTitle(staleTree, "工具"))}`,
+		(markTitle(staleTree, "工具 明细") ?? "").includes("42 分钟前"),
+		`the tooltip must say how old it is, saw ${JSON.stringify(markTitle(staleTree, "工具 明细"))}`,
 	);
 	check(
-		!(markTitle(staleTree, "工具") ?? "").includes("暂无活跃 agent"),
+		!(markTitle(staleTree, "工具 明细") ?? "").includes("暂无活跃 agent"),
 		"a remembered reading must not be reported as having no data at all",
 	);
-	const openStale = findButton(staleTree, "明细");
-	if (openStale) openStale.props.onClick();
+	expandRow(staleTree, "工具");
 	await flush();
 	const stalePanel = textOf(render(staleProps));
-	check(has(stalePanel, "上次活跃时"), "the panel heading must date the reading");
+	check(has(stalePanel, "上次活跃时"), "the expanded row must date the reading");
 	check(
 		has(stalePanel, "不是现在的部署注册表"),
 		"the panel must say what the remembered list is NOT, so it is never mistaken for the catalog",
 	);
 }
 
-// --- Every chip state answers only for what it knows ----------------------
+// --- Every state answers only for what it knows --------------------------
 // "pending", "unreadable" and "no active agent" are different facts. Folding any of
 // them into another is how the strip claimed a session had no agent before it had
 // asked, or printed a deployment number where a session number belonged.
-const chipState = (props) => ({
-	title: markTitle(render(props), "工具") ?? "",
-	digits: textOf(findByLabel(render(props), "工具") ?? []).join(""),
-});
+//
+// The pending state is observable on the MCP mark only: the panel refuses to render
+// without a payload, so there is no tools row to read yet. That is the honest shape
+// — case 1 pins the placeholder on the dock.
 {
 	// pending: nothing has been read yet.
-	// A fresh mount, not `render(okProps)`: the harness keeps the last payload on the
-	// mounted instance, so re-rendering would show the previous case's answer.
 	const pendingTree = mount(okProps);
-	const pending = { title: markTitle(pendingTree, "工具") ?? "", digits: textOf(findByLabel(pendingTree, "工具") ?? []).join("") };
-	check(pending.title.includes("读取中"), `pending must say 读取中, saw ${JSON.stringify(pending.title)}`);
+	const pendingMcp = textOf(findByLabel(pendingTree, "MCP") ?? []).join("");
+	check(pendingMcp === "…", `pending must show a placeholder, saw ${JSON.stringify(pendingMcp)}`);
 
 	// unreadable: an answer arrived but carries no tools block at all.
 	const noToolsProps = { sessionId: "s-notools", load: async () => ({ skills: payloadOk.skills }) };
 	mount(noToolsProps);
 	await settle();
-	const unreadable = chipState(noToolsProps);
+	openDetail(noToolsProps);
+	await flush();
+	const unreadableTree = render(noToolsProps);
+	const unreadableRowText = textOf(findByLabel(unreadableTree, "工具 明细") ?? []).join("");
 	check(
-		unreadable.title.includes("读取失败"),
-		`a payload without a tools block must read as a failure, saw ${JSON.stringify(unreadable.title)}`,
+		unreadableRowText.includes("读取失败"),
+		`a payload without a tools block must read as a failure, saw ${JSON.stringify(unreadableRowText)}`,
 	);
-	check(!/\d/.test(unreadable.digits), "an unreadable tools block must not print a count");
+	check(
+		(markTitle(unreadableTree, "工具 明细") ?? "").includes("读取失败"),
+		"an unreadable tools block must say why it has no count",
+	);
 
-	// ready: the session's own count, stated in the tooltip.
+	// ready: the session's own count, stated on the row and qualified in its tooltip.
 	mount(okProps);
 	await settle();
-	const ready = chipState(okProps);
-	check(ready.digits === "5", `a ready chip must print the total, saw ${JSON.stringify(ready.digits)}`);
-	check(ready.title.includes("本会话 agent"), "a ready chip must say whose number it is");
+	openDetail(okProps);
+	await flush();
+	const readyTree = render(okProps);
+	const readyRowText = textOf(findByLabel(readyTree, "工具 明细") ?? []).join("");
+	check(readyRowText.includes("共 5 个"), `a ready row must print the total, saw ${JSON.stringify(readyRowText)}`);
+	check((markTitle(readyTree, "工具 明细") ?? "").includes("本会话 agent"), "a ready row must say whose number it is");
 }
 
 // --- MCP must hold the same line as the tools mark ------------------------
@@ -1649,6 +2232,21 @@ const chipTextOf = (props) => textOf(findByLabel(render(props), "MCP") ?? []).jo
 		chipTitleOf(globalMcpProps).includes("部署级"),
 		"a deployment-scope MCP answer must say which view it is",
 	);
+	openDetail(globalMcpProps);
+	await flush();
+	const globalPanel = render(globalMcpProps);
+	check(
+		has(textOf(globalPanel), "部署级注册表 · 2 个 MCP 工具"),
+		"the MCP summary must label deployment numbers inline as non-current",
+	);
+	check(
+		collectElements(findByLabel(globalPanel, "MCP 明细")).filter((node) => node.type === "Tag").length === 0,
+		"a deployment-scope MCP row must not show a current-looking count badge",
+	);
+	check(
+		has(textOf(globalPanel), "部署级注册表"),
+		"the server block must carry the non-current qualifier too",
+	);
 
 	// A remembered answer with MCP tools: this session's own numbers, but from before.
 	const staleWithServers = {
@@ -1665,6 +2263,23 @@ const chipTextOf = (props) => textOf(findByLabel(render(props), "MCP") ?? []).jo
 	check(
 		chipTitleOf(staleMcpProps).includes("上次活跃时"),
 		"a remembered MCP answer must say it is a past reading",
+	);
+	openDetail(staleMcpProps);
+	await flush();
+	expandRow(render(staleMcpProps), "MCP");
+	await flush();
+	const stalePanelTree = render(staleMcpProps);
+	check(
+		has(textOf(stalePanelTree), "上次活跃时 · 2 个 MCP 工具"),
+		"the MCP summary must date remembered numbers inline",
+	);
+	check(
+		collectElements(findByLabel(stalePanelTree, "MCP 明细")).filter((node) => node.type === "Tag").length === 0,
+		"a remembered MCP row must not show a current-looking count badge",
+	);
+	check(
+		has(textOf(stalePanelTree), "上次活跃时（"),
+		"the server block must carry the remembered-reading time too",
 	);
 }
 
@@ -1693,6 +2308,9 @@ const schemaProps = { sessionId: "s-schema", load: async () => schemaPayload };
 	await settle();
 	const opener = findButton(render(schemaProps), "明细");
 	if (opener) opener.props.onClick();
+	await flush();
+	// The tool rows live inside the tools summary row, which starts collapsed.
+	expandRow(render(schemaProps), "工具");
 	await flush();
 	const tree = render(schemaProps);
 	const text = textOf(tree);

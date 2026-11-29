@@ -1,0 +1,821 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway. Not production.
+
+  Question this file answers: with the status bar reduced to ONE MCP mark, how should
+  the detail panel of dsh-ability-strip present skills / tools / MCP / bundles?
+
+  Three variants, structurally different, switchable via ?variant=A|B|C (also at the
+  floating bottom bar, and with ← / →). Constant across all three, because it is the
+  requirement rather than a variable: the dock row carries exactly one mark.
+
+  Data below is a snapshot of one real session, so density is realistic rather than
+  aggregate-free. Nothing here is wired to the plugin; open the file directly.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原型 · 能力条：单标记 + 面板信息架构（A/B/C）</title>
+<style>
+  :root {
+    --label-primary: #1b1d21;
+    --label-secondary: #4a4f57;
+    --label-tertiary: #6b7280;
+    --bg-layer: #ffffff;
+    --bg-page: #f4f5f7;
+    --bg-hover: rgba(0, 0, 0, 0.055);
+    --bg-sunken: #fafbfc;
+    --border: rgba(0, 0, 0, 0.12);
+    --border-soft: rgba(0, 0, 0, 0.07);
+    --sep: rgba(0, 0, 0, 0.16);
+    --ok: #1a7f37;
+    --warn: #9a6700;
+    --err: #c62828;
+    --radius-sm: 6px;
+    --radius-lg: 12px;
+    --font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 0 96px;
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--label-primary);
+    background: var(--bg-page);
+  }
+
+  /* ---------- page furniture (obviously not part of the design) ---------- */
+  /* Page furniture uses .intro, NOT .note: .note is a panel-scoped label below,
+     and a shared name silently applied the 760px/page padding to every tooltip. */
+  .intro {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 28px 20px 0;
+    color: var(--label-secondary);
+  }
+  .intro h1 { margin: 0 0 6px; font-size: 17px; color: var(--label-primary); }
+  .intro p { margin: 0 0 6px; font-size: 12.5px; }
+  .intro code {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px;
+    background: rgba(0,0,0,.05);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .constant {
+    display: inline-flex; gap: 6px; align-items: center;
+    margin-top: 10px; padding: 6px 10px;
+    background: #eef6ff; border: 1px solid #cfe3ff; border-radius: 8px;
+    font-size: 12px; color: #1f4e79;
+  }
+
+  /* ---------- one variant stage = a slice of the real GUI ---------- */
+  .stage {
+    display: none;
+    max-width: 760px;
+    margin: 22px auto 0;
+    padding: 0 20px;
+  }
+  body[data-variant="A"] .stage-A,
+  body[data-variant="B"] .stage-B,
+  body[data-variant="C"] .stage-C { display: block; }
+
+  .gui {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-layer);
+    box-shadow: 0 1px 2px rgba(0,0,0,.04);
+    padding: 14px 14px 12px;
+  }
+  .bubble {
+    max-width: 78%;
+    padding: 8px 11px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    background: var(--bg-sunken);
+    color: var(--label-secondary);
+    font-size: 12.5px;
+  }
+  .bubble.me {
+    margin-left: auto;
+    background: #eef2ff;
+    color: #33406b;
+  }
+  .composer {
+    margin-top: 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 10px 0;
+    background: var(--bg-layer);
+    box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  }
+  .composer .placeholder { color: var(--label-tertiary); font-size: 12.5px; padding-bottom: 8px; }
+  .dock {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 0 7px;
+    border-top: 1px solid var(--border-soft);
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--label-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .dock .neighbor {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 1px 7px; border-radius: var(--radius-sm);
+    color: var(--label-tertiary);
+    font-variant-numeric: tabular-nums;
+    flex: 0 0 auto;
+  }
+  .dock .dock-right { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+  .dock .faded { opacity: .45; }
+
+  /* the one mark this plugin keeps */
+  .mark {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 7px; border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--label-tertiary);
+    font: inherit; font-variant-numeric: tabular-nums;
+    cursor: pointer; flex: 0 0 auto;
+  }
+  .mark:hover { background: var(--bg-hover); }
+  .mark[aria-expanded="true"] { background: var(--bg-hover); }
+  .mark .num { font-size: 11.5px; font-weight: 600; color: var(--ok); }
+  .mark svg { width: 13px; height: 13px; flex: none; }
+  .mark .glyph-err { color: var(--err); }
+  .mark .glyph-warn { color: var(--warn); }
+
+  /* ---------- floating switcher ---------- */
+  .switcher {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    background: #16181d;
+    color: #f6f7f9;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.28);
+    font-size: 12.5px;
+    z-index: 999;
+  }
+  .switcher button {
+    font: inherit; color: inherit; background: transparent;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 999px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .switcher button:hover { background: rgba(255,255,255,.1); }
+  .switcher .label { min-width: 168px; text-align: center; letter-spacing: .2px; }
+  .switcher .sep { width: 1px; height: 18px; background: rgba(255,255,255,.18); }
+  .switcher .state-label { opacity: .7; font-size: 11.5px; }
+  .switcher .state-chip[aria-pressed="true"] { background: #fff; color: #16181d; border-color: #fff; }
+
+  /* ---------- state-driven visibility (shared by all variants) ----------
+     `revert` is wrong here: it would drop .banner/.status back to `block` and tear
+     the flex row apart. Each hidden element therefore declares the display value it
+     wants back via --show, so revealing it restores the layout it was written with. */
+  [data-when] { display: none !important; }
+  [data-when] { --show: inline; }
+  div[data-when] { --show: block; }
+  div.banner[data-when], div.status[data-when] { --show: flex; }
+  [data-state="ok"] [data-when="ok"],
+  [data-state="fault"] [data-when="fault"],
+  [data-state="none"] [data-when="none"] { display: var(--show) !important; }
+
+  /* ---------- the panel ---------- */
+  .panel {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(100% - 34px);
+    width: 480px;
+    max-width: calc(100% - 28px);
+    max-height: 330px;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-layer);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 10px 30px rgba(0,0,0,.14);
+    font-size: 12px;
+    z-index: 5;
+    overflow: hidden;
+  }
+  .panel[hidden] { display: none; }
+  .ph {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 10px 6px;
+    color: var(--label-tertiary); font-size: 11px;
+    flex: none;
+  }
+  .ph .grow { margin-left: auto; display: flex; gap: 2px; }
+  .ph .icon-btn {
+    width: 22px; height: 22px; display: grid; place-items: center;
+    border: 0; border-radius: var(--radius-sm); background: transparent;
+    color: var(--label-tertiary); cursor: pointer;
+  }
+  .ph .icon-btn:hover { background: var(--bg-hover); }
+  .ph .icon-btn svg { width: 12px; height: 12px; }
+  .rule { height: 1px; background: var(--sep); opacity: .35; flex: none; }
+  .pbody { padding: 4px 8px 8px; overflow-y: auto; min-height: 0; }
+
+  .search {
+    display: flex; align-items: center; gap: 5px;
+    margin: 2px 2px 6px;
+  }
+  .search input {
+    flex: 1; min-width: 0;
+    font: inherit; font-size: 11.5px;
+    padding: 4px 8px;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-layer); color: var(--label-primary);
+  }
+  .search input::placeholder { color: var(--label-tertiary); }
+
+  .grp-head {
+    display: flex; align-items: center; gap: 6px;
+    width: 100%;
+    padding: 7px 4px 4px;
+    border: 0; background: transparent; color: inherit;
+    font: inherit; cursor: pointer; text-align: left;
+  }
+  .grp-head svg { width: 13px; height: 13px; flex: none; }
+  .grp-head .name { font-size: 12px; font-weight: 600; }
+  .badge {
+    font-size: 10.5px; font-weight: 600; line-height: 1;
+    padding: 2px 5px; border-radius: 999px;
+    background: var(--bg-hover); color: var(--label-secondary);
+  }
+  .note { font-size: 11px; color: var(--label-tertiary); }
+  .grp-head .note { margin-left: auto; }
+  .chev { transition: transform .12s ease; color: var(--label-tertiary); margin-left: 4px; }
+  .grp-head[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+  .grp-body { padding: 0 4px 2px; }
+  .grp-body[hidden] { display: none; }
+
+  .row {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 0;
+  }
+  .row .k { font-size: 12px; }
+  .row .k.mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+  .row .r { margin-left: auto; font-size: 10.5px; color: var(--label-tertiary); font-variant-numeric: tabular-nums; }
+  .row .desc { font-size: 11px; color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .indent { padding-left: 19px; }
+  .multi { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 4px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
+    background: var(--bg-hover); color: var(--label-secondary);
+  }
+  .pill.ok { color: var(--ok); }
+  .pill.err { color: var(--err); }
+  .pill.warn { color: var(--warn); }
+  .mini { font-size: 10.5px; color: var(--label-tertiary); line-height: 1.5; padding: 2px 0; }
+  .crit { margin-top: 6px; }
+  .crit summary {
+    font-size: 10.5px; color: var(--label-tertiary); cursor: pointer;
+    padding: 3px 4px; border-radius: 4px; list-style: none;
+  }
+  .crit summary::-webkit-details-marker { display: none; }
+  .crit summary:hover { background: var(--bg-hover); }
+  .crit[open] summary { color: var(--label-secondary); }
+  .crit .body { font-size: 10.5px; color: var(--label-tertiary); line-height: 1.55; padding: 2px 4px 4px; }
+
+  .banner {
+    display: flex; align-items: center; gap: 7px;
+    margin: 2px 2px 6px; padding: 6px 9px;
+    border-radius: var(--radius-sm);
+    font-size: 11.5px;
+    background: #fdecec; color: #8a1f1f; border: 1px solid #f5c2c2;
+  }
+  .banner .grow { margin-left: auto; }
+  .banner button {
+    font: inherit; font-size: 11px; padding: 2px 8px; cursor: pointer;
+    border: 1px solid #d9a0a0; border-radius: 999px; background: #fff; color: #8a1f1f;
+  }
+
+  /* ---------- variant B: summary rows, expand in place ---------- */
+  .srow {
+    display: flex; align-items: center; gap: 8px;
+    width: 100%; padding: 7px 6px;
+    border: 0; border-bottom: 1px solid var(--border-soft);
+    background: transparent; color: inherit; font: inherit;
+    text-align: left; cursor: pointer;
+  }
+  .srow:last-of-type { border-bottom: 0; }
+  .srow:hover { background: var(--bg-hover); }
+  .srow .sname { font-size: 12px; font-weight: 600; }
+  .srow .scount { font-size: 11.5px; color: var(--label-secondary); font-variant-numeric: tabular-nums; }
+  .srow .stail { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .srow[aria-expanded="true"] .chev { transform: rotate(0deg); }
+  .sbody { padding: 2px 6px 8px; background: var(--bg-sunken); border-bottom: 1px solid var(--border-soft); }
+  .sbody[hidden] { display: none; }
+
+  /* ---------- variant C: two columns, status first ---------- */
+  .status {
+    display: flex; align-items: center; gap: 7px;
+    margin: 2px 2px 8px; padding: 7px 9px;
+    border-radius: var(--radius-sm); border: 1px solid var(--border-soft);
+    background: var(--bg-sunken); font-size: 11.5px;
+  }
+  .status .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .status .st-ok { color: var(--ok); }
+  .status .st-err { color: var(--err); }
+  .status .st-warn { color: var(--warn); }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .col { min-width: 0; }
+  .col h4 {
+    margin: 0; padding: 5px 4px 3px;
+    font-size: 10.5px; font-weight: 600; letter-spacing: .4px;
+    color: var(--label-tertiary); text-transform: uppercase;
+  }
+  .col + .col { border-left: 1px solid var(--border-soft); padding-left: 12px; }
+
+  /* variant identity, for the reader's notes */
+  .claim {
+    max-width: 760px; margin: 8px auto 0; padding: 0 20px;
+    color: var(--label-secondary); font-size: 12px;
+  }
+  .claim b { color: var(--label-primary); }
+</style>
+</head>
+<body data-variant="A" data-state="ok">
+
+<div class="intro">
+  <h1>能力条：状态栏只留一个 MCP 标记，面板怎么组织</h1>
+  <p>三个变体的差异在<strong>信息架构</strong>（线性分组 / 汇总就地展开 / 双栏状态优先），不是配色或措辞。点底部箭头或按 <code>←</code> <code>→</code> 切换；URL 里是 <code>?variant=A|B|C</code>。</p>
+  <p>点输入框右侧那颗地球标记可以收起 / 展开面板；底部切换条上的「MCP 状态」用来验证三种连接状态下标记是否都读得懂。</p>
+  <div class="constant">
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12"/></svg>
+    三个变体共用同一条需求：状态栏恰好一个 MCP 标记，技能与工具数只出现在面板里。
+  </div>
+</div>
+
+<!-- ============================ VARIANT A ============================ -->
+<section class="stage stage-A" aria-label="变体 A">
+  <div class="gui">
+    <div class="bubble me">把能力条收一下，状态栏太挤了</div>
+    <div class="bubble">
+      说说看：现在状态栏上是「技能数 · MCP · 工具数」三个标记，加上另外两个插件的四个读数。
+    </div>
+    <div class="composer">
+      <div class="placeholder">给 DeepSeek 发消息…</div>
+      <div class="dock">
+        <span class="neighbor faded">近5次</span>
+        <span class="neighbor faded">1.2秒 · 30 tok/s</span>
+        <span class="neighbor faded">缓存 42%</span>
+        <span class="neighbor faded">persona</span>
+        <div class="dock-right">
+          <button class="mark" aria-label="MCP" aria-expanded="true" aria-controls="panelA">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12"/></svg>
+            <span class="num" data-when="ok">2</span>
+            <svg class="glyph-err" data-when="fault" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 15 14H1z"/><path d="M8 6.5v3.2M8 11.6v.2"/></svg>
+            <svg class="glyph-warn" data-when="none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panelA" role="dialog" aria-label="能力明细">
+      <div class="ph">
+        <span>读取于 22:15:03</span>
+        <span class="grow">
+          <button class="icon-btn" aria-label="刷新能力信息"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5V5h-2.5"/></svg></button>
+          <button class="icon-btn" aria-label="关闭明细"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </span>
+      </div>
+      <div class="rule"></div>
+      <div class="pbody">
+        <div class="banner" data-when="fault">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 15 14H1z"/><path d="M8 6.5v3.2M8 11.6v.2"/></svg>
+          <span>MCP 连接故障：已启用 1 个客户端，但零工具注册</span>
+          <span class="grow"><button>查看原因</button></span>
+        </div>
+
+        <div class="search">
+          <input type="search" placeholder="搜索工具 / MCP（名字、描述、参数名）" aria-label="搜索工具与 MCP">
+        </div>
+
+        <!-- MCP -->
+        <button class="grp-head" aria-expanded="true">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12"/></svg>
+          <span class="name">MCP</span>
+          <span class="badge" data-when="ok">1</span>
+          <span class="badge" data-when="fault">0</span>
+          <span class="badge" data-when="none">0</span>
+          <span class="note" data-when="ok">2 个工具</span>
+          <span class="note" data-when="fault">连接故障</span>
+          <span class="note" data-when="none">未配置</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg>
+        </button>
+        <div class="grp-body">
+          <div class="row" data-when="ok">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#1a7f37" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M5 8.2 7 10.2l4-4.4"/></svg>
+            <span class="k">local</span><span class="r">2 个工具</span>
+          </div>
+          <div class="indent multi" data-when="ok">
+            <div class="row"><span class="k mono">read_file</span><span class="desc">Read a file over MCP</span></div>
+            <div class="row"><span class="k mono">write_file</span><span class="desc">Write a file over MCP</span></div>
+          </div>
+          <div class="mini" data-when="fault">没有 MCP 服务器注册工具——即当前没有连上的服务器。</div>
+          <div class="mini" data-when="none">未配置 MCP 客户端。</div>
+
+          <div class="mini" style="padding-top:6px">已配置 1 个客户端条目：</div>
+          <div class="row"><span class="k mono">mcp-local</span><span class="pill">已启用 · active</span><span class="r" data-when="ok">已连上</span><span class="r" data-when="fault">零工具</span><span class="r" data-when="none">—</span></div>
+          <div class="mini">资源工具：已挂载（mcp-local）</div>
+        </div>
+
+        <!-- tools -->
+        <button class="grp-head" aria-expanded="true">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5a3 3 0 0 1-3.7 3.9l-4.1 4.1 1.7 1.7 4.1-4.1a3 3 0 0 0 3.9-3.7l-1.8 1.8-1.7-1.7z"/></svg>
+          <span class="name">工具</span>
+          <span class="badge">3</span>
+          <span class="note">注册表 · 本会话 agent 视图</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg>
+        </button>
+        <div class="grp-body">
+          <div class="mini">共 5 个：下列 3 个非 MCP，上方 MCP 分区 2 个。</div>
+          <div class="row"><span class="k mono">bash</span><span class="desc">Run a shell command</span><span class="r">62 chars</span></div>
+          <div class="row"><span class="k mono">read</span><span class="desc">Read a file</span><span class="r">48 chars</span></div>
+          <div class="row"><span class="k mono">read_img</span><span class="desc">Describe an image with the vision model</span><span class="r">91 chars</span></div>
+        </div>
+
+        <!-- skills -->
+        <button class="grp-head" aria-expanded="true">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.5l1.7 4.3 4.6.4-3.5 3 1.1 4.5L8 11.4l-3.9 2.3L5.2 9.2l-3.5-3 4.6-.4z"/></svg>
+          <span class="name">技能</span>
+          <span class="badge">5</span>
+          <span class="note">本会话可见</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg>
+        </button>
+        <div class="grp-body">
+          <div class="row"><span class="k mono">/anti-process-theater</span><span class="desc">stops theater</span></div>
+          <div class="row"><span class="k mono">/code-review</span><span class="desc">review</span></div>
+          <div class="row"><span class="k mono">/diagnosing-bugs</span><span class="desc">diagnosis loop</span></div>
+          <div class="row"><span class="k mono">/tdd</span><span class="desc">test-first</span></div>
+          <div class="row"><span class="k mono">/verification-before-completion</span><span class="desc">evidence first</span></div>
+        </div>
+
+        <!-- bundles -->
+        <button class="grp-head" aria-expanded="true">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 14 5v6l-6 3.2L2 11V5z"/><path d="M2 5l6 3.2L14 5M8 8.2v6"/></svg>
+          <span class="name">插件包</span>
+          <span class="badge">1</span>
+          <span class="note">profile 已启用</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg>
+        </button>
+        <div class="grp-body">
+          <div class="row"><span class="k">dsh-base</span><span class="r">0.2.1-rc.2 · 2 rows</span></div>
+        </div>
+
+        <details class="crit">
+          <summary>判据与限制（3 条）</summary>
+          <div class="body">
+            判据是工具注册表里存在 <code>mcp__&lt;server&gt;__*</code>；注册表变化不会自动推送，只在打开明细或点刷新时重读。<br>
+            连不上、或被本会话工具限制挡住，都会让视图里没有它的工具——「本会话视图里没有」不等于「服务器没连上」。<br>
+            这里读的是注册表，插件在请求层的再过滤（例如 dsh-read-img 隐藏 read_image）在此看不到。
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <p class="claim"><b>A · 线性分组，搜索置顶：</b>一份清单读到底，所有组默认展开，长解释收进底部「判据与限制」。代价是内容多时要滚动。</p>
+</section>
+
+<!-- ============================ VARIANT B ============================ -->
+<section class="stage stage-B" aria-label="变体 B">
+  <div class="gui">
+    <div class="bubble me">把能力条收一下，状态栏太挤了</div>
+    <div class="bubble">行，只留 MCP。技能和工具我打开面板能看见就行。</div>
+    <div class="composer">
+      <div class="placeholder">给 DeepSeek 发消息…</div>
+      <div class="dock">
+        <span class="neighbor faded">近5次</span>
+        <span class="neighbor faded">1.2秒 · 30 tok/s</span>
+        <span class="neighbor faded">缓存 42%</span>
+        <span class="neighbor faded">persona</span>
+        <div class="dock-right">
+          <button class="mark" aria-label="MCP" aria-expanded="true" aria-controls="panelB">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12"/></svg>
+            <span class="num" data-when="ok">2</span>
+            <svg class="glyph-err" data-when="fault" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 15 14H1z"/><path d="M8 6.5v3.2M8 11.6v.2"/></svg>
+            <svg class="glyph-warn" data-when="none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panelB" role="dialog" aria-label="能力明细">
+      <div class="ph">
+        <span>读取于 22:15:03</span>
+        <span class="grow">
+          <button class="icon-btn" aria-label="刷新能力信息"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5V5h-2.5"/></svg></button>
+          <button class="icon-btn" aria-label="关闭明细"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </span>
+      </div>
+      <div class="rule"></div>
+      <div class="pbody" style="padding:4px 6px 8px">
+        <div class="banner" data-when="fault">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 15 14H1z"/><path d="M8 6.5v3.2M8 11.6v.2"/></svg>
+          <span>MCP 已启用但零工具注册</span>
+          <span class="grow"><button>查看原因</button></span>
+        </div>
+
+        <div class="search">
+          <input type="search" placeholder="搜索工具 / MCP" aria-label="搜索工具与 MCP">
+        </div>
+
+        <button class="srow" aria-expanded="true">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12"/></svg>
+          <span class="sname">MCP</span>
+          <span class="scount" data-when="ok">1 个服务器 · 2 个工具</span>
+          <span class="scount" data-when="fault">0 个服务器 · 连接故障</span>
+          <span class="scount" data-when="none">未配置</span>
+          <span class="stail"><span class="pill ok" data-when="ok">正常</span><span class="pill err" data-when="fault">故障</span><span class="pill warn" data-when="none">未配置</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg></span>
+        </button>
+        <div class="sbody">
+          <div data-when="ok">
+            <div class="row"><span class="k">local</span><span class="r">2 个工具</span></div>
+            <div class="indent multi">
+              <div class="row"><span class="k mono">read_file</span><span class="desc">Read a file over MCP</span></div>
+              <div class="row"><span class="k mono">write_file</span><span class="desc">Write a file over MCP</span></div>
+            </div>
+          </div>
+          <div class="mini" data-when="fault">没有 MCP 服务器注册工具；已配置 1 个客户端条目（mcp-local）。</div>
+          <div class="mini" data-when="none">没有配置任何 MCP 客户端。</div>
+          <div class="mini">资源工具：已挂载（mcp-local）</div>
+        </div>
+
+        <button class="srow" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.5l1.7 4.3 4.6.4-3.5 3 1.1 4.5L8 11.4l-3.9 2.3L5.2 9.2l-3.5-3 4.6-.4z"/></svg>
+          <span class="sname">技能</span>
+          <span class="scount">5 个</span>
+          <span class="stail"><span class="note">本会话可见</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg></span>
+        </button>
+        <div class="sbody" hidden>
+          <div class="row"><span class="k mono">/anti-process-theater</span><span class="desc">stops theater</span></div>
+          <div class="row"><span class="k mono">/code-review</span><span class="desc">review</span></div>
+          <div class="row"><span class="k mono">/diagnosing-bugs</span><span class="desc">diagnosis loop</span></div>
+          <div class="row"><span class="k mono">/tdd</span><span class="desc">test-first</span></div>
+          <div class="row"><span class="k mono">/verification-before-completion</span><span class="desc">evidence first</span></div>
+        </div>
+
+        <button class="srow" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5a3 3 0 0 1-3.7 3.9l-4.1 4.1 1.7 1.7 4.1-4.1a3 3 0 0 0 3.9-3.7l-1.8 1.8-1.7-1.7z"/></svg>
+          <span class="sname">工具</span>
+          <span class="scount">3 个非 MCP · 共 5 个</span>
+          <span class="stail"><span class="note">agent 视图</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg></span>
+        </button>
+        <div class="sbody" hidden>
+          <div class="mini">共 5 个：下列 3 个非 MCP，上方 MCP 分区 2 个。</div>
+          <div class="row"><span class="k mono">bash</span><span class="desc">Run a shell command</span><span class="r">62 chars</span></div>
+          <div class="row"><span class="k mono">read</span><span class="desc">Read a file</span><span class="r">48 chars</span></div>
+          <div class="row"><span class="k mono">read_img</span><span class="desc">Describe an image with the vision model</span><span class="r">91 chars</span></div>
+        </div>
+
+        <button class="srow" aria-expanded="false">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 14 5v6l-6 3.2L2 11V5z"/><path d="M2 5l6 3.2L14 5M8 8.2v6"/></svg>
+          <span class="sname">插件包</span>
+          <span class="scount">1 个已启用</span>
+          <span class="stail"><span class="note">dsh-base</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6.5 8 10.5l4-4"/></svg></span>
+        </button>
+        <div class="sbody" hidden>
+          <div class="row"><span class="k">dsh-base</span><span class="r">0.2.1-rc.2 · 2 rows</span></div>
+        </div>
+
+        <details class="crit">
+          <summary>判据与限制（3 条）</summary>
+          <div class="body">
+            判据是工具注册表里存在 <code>mcp__&lt;server&gt;__*</code>；注册表变化不会自动推送，只在打开明细或点刷新时重读。<br>
+            连不上、或被本会话工具限制挡住，都会让视图里没有它的工具——「本会话视图里没有」不等于「服务器没连上」。<br>
+            这里读的是注册表，插件在请求层的再过滤（例如 dsh-read-img 隐藏 read_image）在此看不到。
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+  <p class="claim"><b>B · 汇总行 + 就地展开：</b>首屏只有 4 行，每组一行就把计数说全；想看细节点哪行展开哪行，不滚动。代价是多一次点击才能看到名字。</p>
+</section>
+
+<!-- ============================ VARIANT C ============================ -->
+<section class="stage stage-C" aria-label="变体 C">
+  <div class="gui">
+    <div class="bubble me">把能力条收一下，状态栏太挤了</div>
+    <div class="bubble">那重点就放在「通不通」上，数量进面板。</div>
+    <div class="composer">
+      <div class="placeholder">给 DeepSeek 发消息…</div>
+      <div class="dock">
+        <span class="neighbor faded">近5次</span>
+        <span class="neighbor faded">1.2秒 · 30 tok/s</span>
+        <span class="neighbor faded">缓存 42%</span>
+        <span class="neighbor faded">persona</span>
+        <div class="dock-right">
+          <button class="mark" aria-label="MCP" aria-expanded="true" aria-controls="panelC">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12"/></svg>
+            <span class="num" data-when="ok">2</span>
+            <svg class="glyph-err" data-when="fault" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5 15 14H1z"/><path d="M8 6.5v3.2M8 11.6v.2"/></svg>
+            <svg class="glyph-warn" data-when="none" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panelC" role="dialog" aria-label="能力明细" style="max-height:340px">
+      <div class="ph">
+        <span>读取于 22:15:03</span>
+        <span class="grow">
+          <button class="icon-btn" aria-label="刷新能力信息"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5V5h-2.5"/></svg></button>
+          <button class="icon-btn" aria-label="关闭明细"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </span>
+      </div>
+      <div class="rule"></div>
+      <div class="pbody">
+        <div class="status" data-when="ok">
+          <span class="dot" style="background:var(--ok)"></span>
+          <span class="st-ok">连接正常</span>
+          <span class="note">local · 2 个工具 · 已启用 1 个客户端</span>
+        </div>
+        <div class="status" data-when="fault">
+          <span class="dot" style="background:var(--err)"></span>
+          <span class="st-err">连接故障</span>
+          <span class="note">已启用 1 个客户端，零工具注册</span>
+          <span class="grow" style="margin-left:auto"><button style="font:inherit;font-size:11px;padding:2px 8px;border:1px solid #d9a0a0;border-radius:999px;background:#fff;color:#8a1f1f;cursor:pointer">查看原因</button></span>
+        </div>
+        <div class="status" data-when="none">
+          <span class="dot" style="background:var(--warn)"></span>
+          <span class="st-warn">未配置 MCP</span>
+          <span class="note">没有客户端条目，也没有工具</span>
+        </div>
+
+        <div class="cols">
+          <div class="col">
+            <h4>连接与环境</h4>
+            <div class="row"><span class="k">MCP 服务器</span><span class="r" data-when="ok">1</span><span class="r" data-when="fault">0</span><span class="r" data-when="none">0</span></div>
+            <div class="row"><span class="k">MCP 工具</span><span class="r" data-when="ok">2</span><span class="r" data-when="fault">0</span><span class="r" data-when="none">0</span></div>
+            <div class="row"><span class="k">资源工具</span><span class="r">已挂载</span></div>
+            <div class="row"><span class="k">客户端条目</span><span class="r">1</span></div>
+            <div class="row"><span class="k mono">mcp-local</span><span class="pill">已启用 · active</span></div>
+            <div style="height:6px"></div>
+            <h4>插件包</h4>
+            <div class="row"><span class="k">dsh-base</span><span class="r">0.2.1-rc.2</span></div>
+            <details class="crit"><summary>判据</summary><div class="body">判据是注册表里存在 <code>mcp__&lt;server&gt;__*</code> 工具；注册表变化不推送，只在打开明细或刷新时重读。</div></details>
+          </div>
+          <div class="col">
+            <h4>能力（本会话可见）</h4>
+            <div class="row"><span class="k">技能</span><span class="r">5</span></div>
+            <div class="row"><span class="k">工具</span><span class="r">3 非 MCP · 共 5</span></div>
+            <div class="search" style="margin:4px 0 4px">
+              <input type="search" placeholder="搜索工具 / MCP" aria-label="搜索工具与 MCP">
+            </div>
+            <div class="row"><span class="k mono">bash</span><span class="r">62</span></div>
+            <div class="row"><span class="k mono">read</span><span class="r">48</span></div>
+            <div class="row"><span class="k mono">read_img</span><span class="r">91</span></div>
+            <div style="height:6px"></div>
+            <h4>技能 5</h4>
+            <div class="row"><span class="k mono">/anti-process-theater</span></div>
+            <div class="row"><span class="k mono">/code-review</span></div>
+            <div class="row"><span class="k mono">/diagnosing-bugs</span></div>
+            <div class="row"><span class="k mono">/tdd</span></div>
+            <div class="row"><span class="k mono">/verification-before-completion</span></div>
+            <details class="crit"><summary>限制</summary><div class="body">这里读注册表；插件在请求层再过滤（如 dsh-read-img 隐藏 read_image）在此看不到。连不上或被工具限制挡住都表现为「视图里没有」。</div></details>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="claim"><b>C · 状态优先 + 双栏：</b>顶部先回答「通不通」，左栏连接与环境、右栏能力，一屏不滚动。代价是名字挤在窄栏里要早省略，搜索只作用于右栏。</p>
+</section>
+
+<div class="switcher" role="group" aria-label="原型切换">
+  <button id="prev" aria-label="上一个变体">←</button>
+  <span class="label" id="label">A · 线性分组</span>
+  <button id="next" aria-label="下一个变体">→</button>
+  <span class="sep" aria-hidden="true"></span>
+  <span class="state-label">MCP 状态</span>
+  <button class="state-chip" data-state="ok" aria-pressed="true">正常</button>
+  <button class="state-chip" data-state="fault" aria-pressed="false">故障</button>
+  <button class="state-chip" data-state="none" aria-pressed="false">未配置</button>
+</div>
+
+<script>
+  const VARIANTS = [
+    { key: "A", name: "线性分组" },
+    { key: "B", name: "汇总展开" },
+    { key: "C", name: "状态优先双栏" },
+  ];
+  const body = document.body;
+  const label = document.getElementById("label");
+
+  function readVariant() {
+    // `?variant=` is the documented form; the hash is the fallback for the same
+    // reason `applyVariant` writes it (see below).
+    const url = new URL(location.href);
+    const fromHash = new URLSearchParams(url.hash.replace(/^#/, "")).get("variant");
+    const wanted = url.searchParams.get("variant") ?? fromHash;
+    return VARIANTS.some((v) => v.key === wanted) ? wanted : "A";
+  }
+
+  function applyVariant(key, push) {
+    body.dataset.variant = key;
+    const found = VARIANTS.find((v) => v.key === key) ?? VARIANTS[0];
+    label.textContent = `${found.key} · ${found.name}`;
+    if (!push) return;
+    // Opened as a local file (file://), `replaceState` throws SecurityError because
+    // the document origin is opaque — an uncaught throw here would take the rest of
+    // the switcher with it. Try the clean URL first, then fall back to the hash,
+    // which is always writable and equally shareable.
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set("variant", key);
+      history.replaceState(null, "", url);
+      return;
+    } catch {
+      /* fall through to the hash */
+    }
+    try {
+      location.hash = `variant=${key}`;
+    } catch {
+      /* a prototype must stay usable even when neither form is writable */
+    }
+  }
+
+  function cycle(step) {
+    const at = VARIANTS.findIndex((v) => v.key === body.dataset.variant);
+    const next = (at + step + VARIANTS.length) % VARIANTS.length;
+    applyVariant(VARIANTS[next].key, true);
+  }
+
+  document.getElementById("prev").addEventListener("click", () => cycle(-1));
+  document.getElementById("next").addEventListener("click", () => cycle(1));
+
+  addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const el = document.activeElement;
+    const tag = el?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || el?.isContentEditable) return;
+    event.preventDefault();
+    cycle(event.key === "ArrowLeft" ? -1 : 1);
+  });
+
+  // MCP state: shared by every variant, because the mark's legibility across
+  // states is part of what is being judged, not a property of one layout.
+  document.querySelectorAll(".state-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      body.dataset.state = chip.dataset.state;
+      document.querySelectorAll(".state-chip").forEach((other) => {
+        other.setAttribute("aria-pressed", String(other === chip));
+      });
+    });
+  });
+
+  // Collapsed mark toggles its own panel.
+  document.querySelectorAll(".mark").forEach((mark) => {
+    const panel = mark.closest(".composer").parentElement.querySelector(".panel");
+    mark.addEventListener("click", () => {
+      const willOpen = panel.hasAttribute("hidden");
+      panel.toggleAttribute("hidden", !willOpen);
+      mark.setAttribute("aria-expanded", String(willOpen));
+    });
+  });
+
+  // Variant A: group heads collapse their own body.
+  document.querySelectorAll(".stage-A .grp-head").forEach((head) => {
+    head.addEventListener("click", () => {
+      const open = head.getAttribute("aria-expanded") !== "false";
+      head.setAttribute("aria-expanded", String(!open));
+      const nextBody = head.nextElementSibling;
+      if (nextBody?.classList.contains("grp-body")) nextBody.toggleAttribute("hidden", open);
+    });
+  });
+
+  // Variant B: a summary row expands in place; only one open at a time keeps the
+  // "first screen shows every count" promise.
+  document.querySelectorAll(".stage-B .srow").forEach((row) => {
+    row.addEventListener("click", () => {
+      const open = row.getAttribute("aria-expanded") === "true";
+      row.setAttribute("aria-expanded", String(!open));
+      const following = row.nextElementSibling;
+      if (following?.classList.contains("sbody")) following.toggleAttribute("hidden", open);
+    });
+  });
+
+  applyVariant(readVariant(), false);
+</script>
+</body>
+</html>

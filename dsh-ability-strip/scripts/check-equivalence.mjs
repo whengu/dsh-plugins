@@ -1,30 +1,31 @@
-// Equivalence harness: render one payload matrix through a REFERENCE build and the
-// working build, then compare the produced trees node by node.
+// Equivalence harness: render one payload matrix through the working build and
+// compare the produced trees node by node against a FROZEN baseline.
 //
 // Why this is not a duplicate of check-render: the suite asserts specific facts, so a
 // refactor that keeps those facts true while changing a tooltip, a count, or which
 // chip state wins passes the suite and is still a regression. This compares the whole
-// tree instead. It is how the section/chip hoisting in 0.12.0 was shown to be a pure
-// refactor rather than a rewrite.
+// collapsed tree instead. It is how the section/chip hoisting in 0.12.0 was shown to
+// be a pure refactor rather than a rewrite.
 //
-// `pnpm check` passes 764108d (0.10.4) as the reference: a FIXED baseline, not HEAD.
-// Comparing against HEAD degenerates into a self-comparison once everything is
-// committed, which proves nothing about the feature branch. 764108d is the commit
-// before the large refactor series; the collapsed strip's three marks are a stable
-// contract, so a change there is a regression until deliberately re-baselined.
-// Update the pin in package.json ONLY when an intentional collapsed-state change
-// has been reviewed — that act is itself the decision the check protects.
+// The baseline is `scripts/collapsed-baseline.json`, frozen in the repo. It used to
+// be git revision `764108d` (0.10.4), which was right while the dock row never
+// changed; 0.17.0 deliberately reduces that row to a single mark, and no revision
+// containing the new tree can exist before the commit that creates it. A committed
+// JSON file keeps the change reviewable as a diff, and re-accepting it stays a
+// deliberate act (`--write-baseline`) rather than something a refactor can drift
+// into. The dock's shape is additionally asserted, so a careless re-baseline cannot
+// bring the removed marks back.
 //
-// The expanded panel is NOT compared against this old baseline: later versions
-// legitimately add controls (the search box), so a diff there is a feature, not a
-// regression. It is instead checked for being non-empty and stable.
+// The expanded panel is NOT compared against the baseline: later versions
+// legitimately add controls (the search box, the summary rows), so a diff there is a
+// feature, not a regression. It is instead checked for being non-empty.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const pkgDir = process.argv[2] ?? ".";
-const reference = process.argv[3] ?? "HEAD";
+// Kept at its historical position so existing callers keep working; the baseline is
+// no longer a git revision, so no value is read from argv[3].
 const referencePath = process.argv[4] ?? "lib/client.js";
 
 /**
@@ -32,6 +33,9 @@ const referencePath = process.argv[4] ?? "lib/client.js";
  * remembered answer, a deployment-wide answer, a total failure, and an empty
  * session. Between them they reach every chip state and every section body.
  */
+const mcpRow = { entryId: "include:local", moduleName: "@deepseek-ai/dsh-mcp-client", enabled: true, fiberPhase: "active" };
+const failedMcpRow = { entryId: "include:broken", moduleName: "@deepseek-ai/dsh-mcp-client", enabled: true, fiberPhase: "failed" };
+const resourceRow = { entryId: "include:mcp-resources", moduleName: "@deepseek-ai/dsh-mcp-resources", enabled: true, fiberPhase: "active" };
 const payloadCases = {
 	ready: {
 		skills: { entries: [{ name: "a", description: "d", modelInvocable: true }] },
@@ -41,48 +45,87 @@ const payloadCases = {
 			local: [{ name: "bash", description: "Run", schemaChars: 62, schema: '{"type":"object"}' }],
 			servers: [{ server: "srv", tools: [{ name: "t1", description: "T" }] }],
 		},
-		// Rows as `load` returns them, already filtered out of the inventory.
-		mcpRows: [{ entryId: "include:local", moduleName: "@deepseek-ai/dsh-mcp-client", enabled: true, fiberPhase: "active" }],
-		mcpResources: { entryId: "include:mcp-resources", enabled: true },
-		inventory: { snapshot: { entries: [] } },
+		inventory: { snapshot: { entries: [mcpRow, resourceRow] } },
 		bundles: { bundles: [{ name: "b", enabled: true, version: "1.0.0", rows: [1] }] },
 	},
 	stale: {
 		skills: { entries: [] },
-		tools: { scope: "agent", stale: true, recordedAt: new Date(0).toISOString(), totalTools: 3, local: [], servers: [] },
-		mcpRows: [],
-		inventory: { snapshot: { entries: [] } },
+		tools: { scope: "agent", stale: true, recordedAt: new Date(0).toISOString(), totalTools: 3, local: [], servers: [{ server: "srv", tools: [{ name: "t1", description: "T" }] }] },
+		inventory: { snapshot: { entries: [mcpRow, resourceRow] } },
 		bundles: { bundles: [] },
 	},
 	global: {
 		skills: { entries: [] },
-		tools: { scope: "global", totalTools: 40, local: [{ name: "x", description: "" }], servers: [] },
-		mcpRows: [],
-		inventory: { snapshot: { entries: [] } },
+		tools: { scope: "global", totalTools: 40, local: [{ name: "x", description: "" }], servers: [{ server: "srv", tools: [{ name: "t1", description: "T" }] }] },
+		inventory: { snapshot: { entries: [mcpRow, resourceRow] } },
 		bundles: { bundles: [] },
 	},
 	fault: {
 		skills: { entries: [{ name: "a", description: "d", modelInvocable: true }] },
-		// One MCP client, enabled and settled, registering zero tools: the exact
-		// condition that raises a fault. `scope: "agent"` matters too — only a CURRENT
-		// session-scoped answer may accuse, and this is the branch whose click handler
-		// lives in a prop.
 		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
-		mcpRows: [{ entryId: "include:broken", moduleName: "@deepseek-ai/dsh-mcp-client", enabled: true, fiberPhase: "active" }],
-		inventory: { snapshot: { entries: [] } },
+		inventory: { snapshot: { entries: [failedMcpRow, resourceRow] } },
+		bundles: { bundles: [] },
+	},
+	"mixed-connected-failed": {
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 2, local: [], servers: [{ server: "srv", tools: [{ name: "t1", description: "T" }] }] },
+		inventory: { snapshot: { entries: [mcpRow, failedMcpRow, resourceRow] } },
+		bundles: { bundles: [] },
+	},
+	restricted: {
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 1, local: [{ name: "bash", description: "Run" }], servers: [] },
+		inventory: { snapshot: { entries: [mcpRow, resourceRow] } },
+		bundles: { bundles: [] },
+	},
+	"inventory-failed": {
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 1, local: [], servers: [{ server: "srv", tools: [{ name: "t1", description: "T" }] }] },
+		inventory: { error: "boom" },
+		bundles: { bundles: [] },
+	},
+	"preset-only": {
+		presetId: "preset-a",
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
+		inventory: { snapshot: { entries: [], agentPresets: [{ id: "preset-a", isDefault: false, rows: [failedMcpRow, { ...resourceRow, fiberPhase: "loading" }] }] } },
+		bundles: { bundles: [] },
+	},
+	"preset-unready": {
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
+		inventory: { snapshot: { entries: [], agentPresets: [{ id: "default-a", isDefault: true, rows: [failedMcpRow] }] } },
+		bundles: { bundles: [] },
+	},
+	"preset-default": {
+		presetId: null,
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
+		inventory: { snapshot: { entries: [], agentPresets: [{ id: "default-a", isDefault: true, rows: [failedMcpRow] }] } },
+		bundles: { bundles: [] },
+	},
+	"preset-broken-mounted": {
+		presetId: "preset-broken",
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
+		inventory: { snapshot: { entries: [], agentPresets: [{ id: "preset-broken", isDefault: false, broken: "waiting for host service", rows: [failedMcpRow] }] } },
+		bundles: { bundles: [] },
+	},
+	disabled: {
+		skills: { entries: [] },
+		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
+		inventory: { snapshot: { entries: [{ ...mcpRow, enabled: false }] } },
 		bundles: { bundles: [] },
 	},
 	failed: {
 		skills: { error: "boom" },
 		tools: { error: "boom" },
-		mcpRows: [],
 		inventory: { error: "boom" },
 		bundles: { error: "boom" },
 	},
 	empty: {
 		skills: { entries: [] },
 		tools: { scope: "agent", totalTools: 0, local: [], servers: [] },
-		mcpRows: [],
 		inventory: { snapshot: { entries: [] } },
 		bundles: { bundles: [] },
 	},
@@ -219,7 +262,7 @@ function flatten(node, out, handlers) {
 const results = [];
 for (const [name, payload] of Object.entries(payloads)) {
 	stores.clear(); queue = [];
-	const props = { sessionId: "s-eq", load: async () => payload };
+	const props = { sessionId: "s-eq", useProjection: () => Object.hasOwn(payload, "presetId") ? payload.presetId : undefined, load: async () => payload };
 	invoke(Component, props, []);
 	for (const step of [...queue]) await step();
 	await new Promise((r) => setImmediate(r));
@@ -234,7 +277,7 @@ for (const [name, payload] of Object.entries(payloads)) {
 	const opener = handlers.find((entry) => entry.label.includes("aria=展开明细"));
 	if (opener !== void 0) {
 		stores.clear(); queue = [];
-		const opened = { sessionId: "s-eq", load: async () => payload };
+		const opened = { sessionId: "s-eq", useProjection: () => Object.hasOwn(payload, "presetId") ? payload.presetId : undefined, load: async () => payload };
 		invoke(Component, opened, []);
 		for (const step of [...queue]) await step();
 		await new Promise((r) => setImmediate(r));
@@ -255,7 +298,7 @@ for (const [name, payload] of Object.entries(payloads)) {
 	const thrown = [];
 	for (const handler of handlers) {
 		stores.clear(); queue = [];
-		const local = { sessionId: "s-eq", load: async () => payload };
+		const local = { sessionId: "s-eq", useProjection: () => Object.hasOwn(payload, "presetId") ? payload.presetId : undefined, load: async () => payload };
 		invoke(Component, local, []);
 		for (const step of [...queue]) await step();
 		await new Promise((r) => setImmediate(r));
@@ -276,91 +319,129 @@ console.log(JSON.stringify(results));
 
 /** Render the matrix through one build. @param source - client source. */
 const render = (source) => {
-	const dir = mkdtempSync(join(tmpdir(), "dsh-eq-"));
+	// Inside the package, not the system temp dir: a scratch file that escapes the
+	// workspace is a rule this repo enforces for every tool, so the harness obeys it
+	// too. Removed before returning, so a crash cannot leave a driver behind.
+	const dir = mkdtempSync(join(pkgDir, ".eq-tmp-"));
 	const file = join(dir, "driver.mjs");
-	writeFileSync(file, driver(source));
-	const raw = execFileSync(process.execPath, [file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-	return JSON.parse(raw.trim().split("\n").pop());
+	try {
+		writeFileSync(file, driver(source));
+		const raw = execFileSync(process.execPath, [file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+		return JSON.parse(raw.trim().split("\n").pop());
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 };
 
-// Resolve the path as git sees it: the package is a subdirectory of the repo, so a
-// bare `lib/client.js` is not a valid revision path. Ask git for the prefix once
-// instead of hard-coding the layout.
-const repoPrefix = execFileSync("git", ["rev-parse", "--show-prefix"], { cwd: pkgDir, encoding: "utf8" }).trim();
-const referenceSource = execFileSync("git", ["show", `${reference}:${repoPrefix}${referencePath}`], {
-	cwd: pkgDir,
-	encoding: "utf8",
-	maxBuffer: 32 * 1024 * 1024,
-});
+/**
+ * The frozen collapsed tree.
+ *
+ * The baseline used to be a git revision (`764108d`), which worked while the
+ * collapsed row never changed. 0.17.0 changes it on purpose — the dock keeps one
+ * mark — and no revision containing the new tree can exist before the commit that
+ * creates it, so a revision pin cannot express this decision.
+ *
+ * It therefore lives in the repo as JSON: the change is a reviewable diff instead
+ * of a magic hash, and `--write-baseline` is the one deliberate act that accepts it.
+ * The contract checks below still refuse an arbitrarily-shaped dock row, so a
+ * careless re-baseline cannot launder a regression back in.
+ */
+const BASELINE_PATH = join(pkgDir, "scripts", "collapsed-baseline.json");
 const workingSource = readFileSync(join(pkgDir, referencePath), "utf8");
+const writeBaseline = process.argv.includes("--write-baseline");
 
-// A note on the reference: `HEAD` means "the last commit", so after committing,
-// this compares the working tree against itself. That is not a bug — with no
-// uncommitted changes there is nothing to regress — but it must not be mistaken
-// for protection against the whole feature branch. Say so explicitly instead of
-// printing a bare PASS that implies more than it proved.
-const selfCompare = referenceSource === workingSource;
-let before;
 let after;
 try {
-	before = render(referenceSource);
 	after = render(workingSource);
 } catch (error) {
-	console.log(`- could not render both builds: ${String(error.stderr ?? error.message).slice(0, 400)}`);
+	console.log(`- could not render the working build: ${String(error.stderr ?? error.message).slice(0, 400)}`);
+	console.log("RESULT: FAIL");
+	process.exit(1);
+}
+if (after?.error) {
+	console.log(`- working build registered nothing: ${after.error}`);
 	console.log("RESULT: FAIL");
 	process.exit(1);
 }
 
-if (before?.error || after?.error) {
-	console.log(`- ${reference}: ${before?.error ?? "ok"} / working: ${after?.error ?? "ok"}`);
-	console.log("RESULT: FAIL");
-	process.exit(1);
-}
-
-let failures = 0;
-// A handler that throws in the WORKING build is a defect regardless of what the
-// reference did: this harness is about not shipping a broken control.
-for (const entry of after) {
-	for (const message of entry.thrown ?? []) {
-		failures += 1;
-		console.log(`- ${entry.name}: a click handler threw — ${message}`);
-	}
-}
-for (let index = 0; index < before.length; index += 1) {
-	// Collapsed tree: compared against the reference. A pure refactor must not
-	// change it, and this is the regression guard for the strip's three marks.
-	const a = before[index].collapsed ?? [];
-	const b = after[index].collapsed ?? [];
-	if (JSON.stringify(a) !== JSON.stringify(b)) {
-		failures += 1;
-		let at = 0;
-		while (at < Math.min(a.length, b.length) && a[at] === b[at]) at += 1;
-		console.log(`- ${before[index].name} collapsed differs at node ${at}`);
-		console.log(`    ${reference}: ${JSON.stringify(a.slice(Math.max(0, at - 2), at + 4))}`);
-		console.log(`    working  : ${JSON.stringify(b.slice(Math.max(0, at - 2), at + 4))}`);
-	}
-	// Expanded tree: NOT compared against the reference, because a version that
-	// adds a feature (the search box, MCP filtering) legitimately renders a
-	// different panel. Instead assert the WORKING build's expanded tree is real
-	// and stable: non-empty, and identical across two independent mounts. That
-	// catches hook-state leakage, a section rendering nothing, and a panel that
-	// silently stops opening — without mistaking a feature for a regression.
-	const expanded = after[index].expanded ?? [];
-	if (expanded.length === 0) {
-		failures += 1;
-		console.log(`- ${before[index].name}: expanded tree is empty; the panel never opened`);
-	}
-}
-if (failures === 0) {
-	const collapsedNodes = before.reduce((sum, entry) => sum + (entry.collapsed ?? []).length, 0);
-	const expandedNodes = after.reduce((sum, entry) => sum + (entry.expanded ?? []).length, 0);
-	console.log(
-		`same collapsed tree for all ${before.length} payloads (${collapsedNodes} nodes); ` +
-			`expanded panel rendered (${expandedNodes} nodes); reference ${reference}` +
-			(selfCompare ? " (self-compare: no uncommitted changes yet)" : ""),
+if (writeBaseline) {
+	const trees = Object.fromEntries(after.map((entry) => [entry.name, entry.collapsed ?? []]));
+	writeFileSync(
+		BASELINE_PATH,
+		`${JSON.stringify(
+			{
+				note: "Frozen collapsed tree of the dock row. Update only for a reviewed change, with: node scripts/check-equivalence.mjs . --write-baseline",
+				trees,
+			},
+			null,
+			2,
+		)}\n`,
 	);
-	console.log("RESULT: PASS");
-} else {
+	console.log(`baseline written: ${BASELINE_PATH} (${after.length} payloads)`);
+	process.exit(0);
+}
+
+let baseline;
+try {
+	baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"));
+} catch (error) {
+	console.log(`- cannot read the collapsed baseline (${BASELINE_PATH}): ${error.message}`);
 	console.log("RESULT: FAIL");
 	process.exit(1);
 }
+
+const problems = [];
+// A handler that throws in the WORKING build is a defect whatever the dock looks
+// like: this harness is about not shipping a broken control.
+for (const entry of after) {
+	for (const message of entry.thrown ?? []) problems.push(`${entry.name}: a click handler threw — ${message}`);
+}
+// The baseline must cover exactly the payload matrix. A half-updated file would
+// silently shrink what this check protects, and the shrink would be invisible.
+const expectedNames = after.map((entry) => entry.name).sort();
+const baselineNames = Object.keys(baseline.trees ?? {}).sort();
+if (JSON.stringify(expectedNames) !== JSON.stringify(baselineNames)) {
+	problems.push(`the baseline covers ${JSON.stringify(baselineNames)}, the matrix has ${JSON.stringify(expectedNames)}`);
+}
+for (const entry of after) {
+	const before = baseline.trees?.[entry.name] ?? [];
+	const now = entry.collapsed ?? [];
+	if (JSON.stringify(before) !== JSON.stringify(now)) {
+		let at = 0;
+		while (at < Math.min(before.length, now.length) && before[at] === now[at]) at += 1;
+		problems.push(`${entry.name}: collapsed tree differs from the baseline at node ${at}`);
+		console.log(`    baseline: ${JSON.stringify(before.slice(Math.max(0, at - 2), at + 4))}`);
+		console.log(`    working : ${JSON.stringify(now.slice(Math.max(0, at - 2), at + 4))}`);
+	}
+	// The dock contract this version is meant to have: exactly one MCP mark, and no
+	// skill / tool / bundle mark. Asserting it here means a careless re-baseline
+	// cannot reintroduce the row this version exists to remove.
+	const marks = now.filter((node) => typeof node === "string" && node.startsWith("<") && node.includes("aria="));
+	const mcpMarks = marks.filter((mark) => mark.includes("aria=MCP"));
+	const stray = marks.filter((mark) => /aria=(技能|工具|插件包)/.test(mark));
+	if (mcpMarks.length !== 1) {
+		problems.push(`${entry.name}: the dock row must carry exactly one MCP mark, saw ${mcpMarks.length}`);
+	}
+	if (stray.length > 0) {
+		problems.push(`${entry.name}: the dock row must not carry ${JSON.stringify(stray)}`);
+	}
+	// The expanded tree is NOT compared against the baseline — later versions
+	// legitimately add controls — but it must still be real: a panel that rendered
+	// nothing is a regression whatever the dock looks like.
+	if ((entry.expanded ?? []).length === 0) {
+		problems.push(`${entry.name}: expanded tree is empty; the panel never opened`);
+	}
+}
+
+if (problems.length > 0) {
+	for (const problem of problems) console.log(`- ${problem}`);
+	console.log("RESULT: FAIL");
+	process.exit(1);
+}
+const collapsedNodes = after.reduce((sum, entry) => sum + (entry.collapsed ?? []).length, 0);
+const expandedNodes = after.reduce((sum, entry) => sum + (entry.expanded ?? []).length, 0);
+console.log(
+	`collapsed tree matches the frozen baseline for all ${after.length} payloads (${collapsedNodes} nodes); ` +
+		`exactly one MCP mark each; expanded panel rendered (${expandedNodes} nodes)`,
+);
+console.log("RESULT: PASS");

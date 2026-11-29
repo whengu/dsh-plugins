@@ -124,31 +124,41 @@ export const ROUTE_ENDPOINT = "ability-strip";
 
 /** Prefix the MCP client puts on every tool it registers. */
 const MCP_TOOL_PREFIX = "mcp__";
+/** Group label used when identity cannot be reversed from the public name. */
+const MCP_UNATTRIBUTED_LABEL = "MCP 工具（服务器归属不可确定）";
 
 /**
- * Split an MCP tool name into its server and tool parts.
+ * Whether a registered tool name belongs to the MCP client namespace.
  *
- * The MCP client names tools `mcp__<server>__<tool>`. This is a **heuristic**
- * reverse of that convention: the harness never parses the public name back
- * (`dsh-mcp-client` documents "the public name is never parsed to recover it"),
- * so there is no authoritative rule to mirror. The split at the **last**
- * separator handles server names that themselves contain `__`. Known limitation:
- * a tool whose raw name contains `__` is ambiguous and may be attributed to the
- * wrong server.
+ * This is a PREFIX test only. The host naming contract says explicitly that the
+ * public name `mcp__<serverName>__<rawName>` is never parsed to recover identity,
+ * because both server names and raw tool names may contain `__` and the name may
+ * be normalized/truncated. No UI surface may claim a parsed server name as fact.
  * @param toolName - a registered tool name.
- * @returns the server name and tool name, or undefined for a non-MCP tool.
+ * @returns true when the name is in the MCP namespace.
  */
-export function splitMcpToolName(toolName) {
-	if (typeof toolName !== "string" || !toolName.startsWith(MCP_TOOL_PREFIX)) {
-		return void 0;
+function isMcpToolName(toolName) {
+	return typeof toolName === "string" && toolName.startsWith(MCP_TOOL_PREFIX);
+}
+
+/**
+ * Group all MCP tools into one explicitly unattributed entry.
+ *
+ * The previous version split at the last `__` and printed the guessed server as
+ * a fact, which misattributes any tool whose raw name contains `__`. Keeping one
+ * group with the FULL public tool names preserves the count and the descriptions
+ * without asserting an identity the host contract refuses to provide.
+ * @param schemas - model-facing tool schemas from `ctx.tools.schemas(...)`.
+ * @returns a single unattributed group, or an empty array when there are no MCP tools.
+ */
+export function summarizeMcpTools(schemas, limits = DEFAULT_LIMITS) {
+	const tools = [];
+	for (const schema of Array.isArray(schemas) ? schemas : []) {
+		if (!isMcpToolName(schema?.name)) continue;
+		tools.push(toolEntry(schema.name, schema, limits));
 	}
-	const separator = toolName.lastIndexOf("__");
-	// A separator at or before the prefix means the name carries no server part.
-	if (separator <= MCP_TOOL_PREFIX.length - 1) return void 0;
-	const server = toolName.slice(MCP_TOOL_PREFIX.length, separator);
-	if (server.length === 0) return void 0;
-	const tool = toolName.slice(separator + 2);
-	return { server, tool };
+	if (tools.length === 0) return [];
+	return [{ server: MCP_UNATTRIBUTED_LABEL, tools: tools.sort((left, right) => compareNames(left.name, right.name)) }];
 }
 
 /**
@@ -266,39 +276,6 @@ export function collectParamNames(node, prefix = "", out = [], depth = 0, budget
 }
 
 /**
- * Group the registry's tool names into per-server MCP counts.
- *
- * A server appears here only because at least one of its tools is registered
- * right now. That is deliberately the ONLY evidence used: `dsh-mcp-client` keeps
- * its connection object (`ready`, `connectedAt`, the retry supervisor) private,
- * so a server that connected successfully but exposes **no** tools is
- * indistinguishable from one that never connected — both register nothing.
- * The strip therefore reports both as not connected, which is the safe reading:
- * a server whose tools are unavailable is not usable even if its socket is up.
- * @param schemas - model-facing tool schemas from `ctx.tools.schemas(...)`.
- * @returns one entry per server that has a registered tool, each tool carrying its
- * description; servers sorted by name, tools sorted by name.
- */
-export function summarizeMcpTools(schemas, limits = DEFAULT_LIMITS) {
-	/** @type {Map<string, { name: string, description: string }[]>} */
-	const byServer = new Map();
-	for (const schema of Array.isArray(schemas) ? schemas : []) {
-		const split = splitMcpToolName(schema?.name);
-		if (split === void 0) continue;
-		const entry = toolEntry(split.tool, schema, limits);
-		const tools = byServer.get(split.server);
-		if (tools === void 0) byServer.set(split.server, [entry]);
-		else tools.push(entry);
-	}
-	return [...byServer.entries()]
-		.map(([server, tools]) => ({
-			server,
-			tools: tools.sort((left, right) => compareNames(left.name, right.name)),
-		}))
-		.sort((left, right) => compareNames(left.server, right.server));
-}
-
-/**
  * Split one catalog into its MCP half and everything else.
  *
  * "Everything else" is deliberately called `local` rather than "built-in": the
@@ -316,7 +293,7 @@ export function summarizeTools(schemas, limits = DEFAULT_LIMITS) {
 		const name = schema?.name;
 		if (typeof name !== "string" || name.length === 0) continue;
 		// A name that parses as an MCP tool belongs to a server, not to `local`.
-		if (splitMcpToolName(name) !== void 0) continue;
+		if (isMcpToolName(name)) continue;
 		local.push(toolEntry(name, schema, limits));
 	}
 	return {

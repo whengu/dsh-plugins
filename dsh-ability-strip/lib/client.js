@@ -1,22 +1,22 @@
 /**
  * dsh-ability-strip — browser half.
  *
- * A thin strip docked under the composer, inside the input bar's own dock. It
- * answers one question: *what does THIS session actually have available?* — as
- * three marks that never merge:
+ * A thin strip docked under the composer, inside the input bar's own dock. The
+ * dock itself carries ONE mark — MCP — because the reader said the shared status
+ * row has no room for the other counts. The detail panel answers the rest:
  *
- *   - **skill**  how many human-invocable skills this session sees (`skills/list`)
- *   - **MCP**    whether any MCP server actually connected, judged by whether
- *                `mcp__<server>__*` tools are registered in the live tool registry
- *                (read via this package's own host half over `/api/ability-strip`)
+ *   - **MCP**    the current tool-registry reading, plus the Loader configuration
+ *                state when it can be read (via this package's own host half)
+ *   - **skills** how many human-invocable skills this session sees (`skills/list`)
  *   - **tools**  how many tools the model is offered in total, MCP included. The
  *                host reads `tools.schemas(agent)` for this session, so the count
  *                and the listed names carry the same restrictions a model step sees.
+ *   - **bundles** which profile bundles are enabled.
  *
- * The detail panel floats above the page (portalled, fixed) and lists the skills,
- * the connected MCP servers with tool counts, the non-MCP tool names, the
- * configured Loader rows, and the profile's enabled bundles. A fault (MCP enabled
- * but zero tools) opens a dialog on its own.
+ * The panel is a status bar plus four expandable summary rows. It never treats an
+ * empty agent view as proof of a connection failure: `tools.restrict()` can remove
+ * MCP tools legally. The only automatic fault is a Loader row that actually reached
+ * `failed`; inventory read failure stays "unknown", never "not configured".
  *
  * Read-only by construction: it calls three read-only Remotes and reads its own
  * host half (the single POST route serving the tool registry summary). It registers
@@ -47,11 +47,12 @@ window.__ModuleLoader__.load({
 		 * `require("@deepseek-ai/dsh-client-ui-primitives")`. Those packages change
 		 * without notice, a plain-JS plugin gets no type check, and a component that
 		 * throws blanks the whole slot entry. The guidance says to write the
-		 * controls here instead — copy the markup, CSS, and behaviour, and keep only
-		 * `--dsw-alias-*` theme tokens — which is what this section is.
+		 * controls here instead — copy the markup, CSS, and behaviour, and use only
+		 * host CSS custom properties (`--dsw-alias-*` for colours, `--dsw-radius-lg`
+		 * for the radius) — which is what this section is.
 		 *
-		 * The tokens are the only styling contract. Every name below was read from a
-		 * live page: they resolve on `<body>` and inherit down into the composer
+		 * Those custom properties are the styling contract. Every colour name below was
+		 * read from a live page: they resolve on `<body>` and inherit down into the composer
 		 * dock, so a theme switch repaints these controls with everything else.
 		 * Nothing here depends on a host class name, so a host restyle cannot move
 		 * this strip's layout.
@@ -285,6 +286,7 @@ window.__ModuleLoader__.load({
 				h(
 					"div",
 					{
+						"data-ability-strip-modal-mask": "",
 						style: {
 							position: "fixed",
 							inset: 0,
@@ -462,6 +464,28 @@ function toolsNote(tools, failed) {
 	return "无活跃 agent · 部署注册表";
 }
 
+/**
+ * The tools summary row's tooltip: the long sentence the collapsed chip used to
+ * carry, verbatim in meaning.
+ *
+ * This is the one place where "whose number is this" is answered. A remembered
+ * reading says it is one and names the agent as gone; a deployment catalog says it
+ * is not this session's view. Collapsing those into a bare count is the misreport
+ * the whole tools-mark state machine exists to prevent.
+ * @param tools - the payload's `tools` block.
+ * @param failed - whether the read threw outright.
+ * @returns the tooltip text.
+ */
+function toolRowNote(tools, failed) {
+	if (failed) return "工具清单读取失败";
+	if (tools === void 0) return "工具清单读取中";
+	if (tools.stale === true)
+		return `上次活跃时（${formatWhen(tools.recordedAt)}）：${tools.totalTools ?? 0} 个工具；当前无活跃 agent`;
+	if (tools.scope === "agent")
+		return `本会话 agent 视图（工具注册表，含 MCP）：${tools.totalTools ?? 0} 个`;
+	return `无活跃 agent：下面是部署级注册表，不是本会话的工具视图（${tools.totalTools ?? 0} 个）`;
+}
+
 const MUTED = { fontSize: 11, opacity: 0.55 };
 
 // Host reads must end. A Host that never answers (a wedged route, a hung fetch)
@@ -500,12 +524,11 @@ function computePlacement(rect, viewport) {
 		/** The skill count: tabular figures so the width does not jitter per value. */
 		const COUNT = { fontSize: 11, fontWeight: 600, fontVariantNumeric: "tabular-nums", minWidth: 10 };
 		/**
-		 * Layout for one collapsed mark: icon, then a number or a state glyph.
+		 * Layout for the one collapsed mark: icon, then a number or a state glyph.
 		 *
-		 * The row carries no word labels on purpose. The dock is a shared flex row
-		 * with other widgets, so every label cost width the numbers needed; each mark
-		 * is now identified by its own glyph (sparkle / globe / wrench) plus an
-		 * `aria-label` and a tooltip, so the meaning survives without the text.
+		 * The row carries no word label on purpose. The dock is a shared flex row
+		 * with other widgets, so the label would cost width the number needs; the
+		 * globe glyph, `aria-label`, and tooltip carry the meaning without it.
 		 */
 		const CHIP = { display: "flex", alignItems: "center", gap: 3, minWidth: 0, flex: "0 0 auto" };
 
@@ -638,23 +661,10 @@ function computePlacement(rect, viewport) {
 					if (!sameStringList(prevTools[t]?.paramNames, nextTools[t]?.paramNames)) return false;
 				}
 			}
-			// Loader rows: enablement and phase are what the panel prints.
-			const prevRows = previous.mcpRows ?? [];
-			const nextRows = next.mcpRows ?? [];
-			if (prevRows.length !== nextRows.length) return false;
-			for (let index = 0; index < prevRows.length; index += 1) {
-				if (prevRows[index].entryId !== nextRows[index].entryId) return false;
-				if (prevRows[index].enabled !== nextRows[index].enabled) return false;
-				if (prevRows[index].fiberPhase !== nextRows[index].fiberPhase) return false;
-			}
-			if ((previous.mcpResources == null) !== (next.mcpResources == null)) return false;
-			if (
-				previous.mcpResources != null &&
-				next.mcpResources != null
-			) {
-				if (previous.mcpResources.enabled !== next.mcpResources.enabled) return false;
-				if (previous.mcpResources.entryId !== next.mcpResources.entryId) return false;
-			}
+			// Inventory is now kept raw because the selected preset is only known inside
+			// RuntimeStrip. Compare the whole projection: entries, preset rows, phase,
+			// enablement and diagnostics can all change what the panel says.
+			if (JSON.stringify(previous.inventory) !== JSON.stringify(next.inventory)) return false;
 			const beforeBundles = previous.bundles?.bundles ?? [];
 			const afterBundles = next.bundles?.bundles ?? [];
 			if (beforeBundles.length !== afterBundles.length) return false;
@@ -802,6 +812,320 @@ function computePlacement(rect, viewport) {
 		}
 
 		/**
+		 * Normalize one inventory row without losing the difference between
+		 * "disabled" and "conditional expression not evaluated yet".
+		 * @param row - a Loader entry or preset composition row.
+		 * @param source - `loader` or `preset`.
+		 * @param index - position used only to give an id to a row that has none.
+		 * @returns a row with stable id and explicit enablement.
+		 */
+		function normalizeInventoryRow(row, source, index) {
+			const enablement =
+				row?.enabled === "conditional" ? "conditional" : row?.enabled === false ? "disabled" : "enabled";
+			return {
+				entryId:
+					typeof row?.entryId === "string" && row.entryId !== ""
+						? row.entryId
+						: `${source}:${String(row?.moduleName ?? "unknown")}:${index}`,
+				key: `${source}:${index}`,
+				moduleName: String(row?.moduleName ?? ""),
+				enablement,
+				fiberPhase: row?.fiberPhase ?? null,
+				diagnostic: row?.diagnostic,
+				source,
+			};
+		}
+
+		/**
+		 * Project the current session's MCP configuration from inventory.
+		 *
+		 * When a preset roster exists, the model-facing plugins live in the selected
+		 * preset's composition rows — NOT in the deployment Loader entries. The
+		 * session's `agentPreset` projection names that preset; `null` means the
+		 * deployment default. If that selection cannot be resolved, configuration is
+		 * unknown, never empty.
+		 * @param inventory - raw `pluginInventory/list` result.
+		 * @param presetId - current session preset id; null means inferred default,
+*   undefined means the projection capability is not ready.
+		 * @returns `{ state, source, presetId, rows, resources, error }`.
+		 */
+		function projectMcpInventory(inventory, presetId) {
+			const snapshot = inventory?.snapshot ?? inventory;
+			if (snapshot?.error !== void 0) {
+				return { state: "error", source: null, presetId: void 0, rows: [], resources: null, error: String(snapshot.error) };
+			}
+			if (Array.isArray(snapshot?.agentPresets)) {
+				const presets = snapshot.agentPresets;
+				// `undefined` means the standard projection capability is not ready;
+				// only an explicit `null` means "this session names no preset" and may
+				// select the deployment default.
+				if (presetId === void 0) {
+					return {
+						state: "unknown",
+						source: "preset",
+						presetId: void 0,
+						rows: [],
+						resources: null,
+						error: "session 的 agentPreset projection 尚未就绪",
+					};
+				}
+				const selected =
+					presetId === null
+						? presets.filter((preset) => preset.isDefault)
+						: presets.filter((preset) => preset.id === presetId);
+				if (selected.length !== 1) {
+					return {
+						state: "unknown",
+						source: "preset",
+						presetId: presetId ?? void 0,
+						rows: [],
+						resources: null,
+						error:
+							selected.length === 0
+								? `当前会话的 preset ${String(presetId ?? "(default)")} 不在 inventory 中`
+								: "inventory 返回了多个默认 preset，无法确定当前会话组合",
+					};
+				}
+				const preset = selected[0];
+				const rows = (preset.rows ?? []).map((row, index) => normalizeInventoryRow(row, "preset", index));
+				for (const row of rows) row.key = `preset:${preset.id}:${row.key}`;
+				// `broken` can coexist with mounted rows (for example a live generation
+				// waiting on a Host service). Keep the rows; only an empty broken group
+				// has no configuration to show.
+				if (preset.broken !== void 0 && rows.length === 0) {
+					return { state: "error", source: "preset", presetId: preset.id, rows: [], resources: null, error: String(preset.broken) };
+				}
+				return {
+					state: "ok",
+					source: "preset",
+					presetId: preset.id,
+					inferredDefault: presetId === null,
+					revisionExact: false,
+					warning: preset.broken === void 0 ? void 0 : String(preset.broken),
+					rows: rows.filter((row) => row.moduleName === MCP_MODULE),
+					resources: rows.find((row) => row.moduleName === MCP_RESOURCES_MODULE) ?? null,
+				};
+			}
+			if (!Array.isArray(snapshot?.entries)) {
+				return { state: "pending", source: null, presetId: void 0, rows: [], resources: null };
+			}
+			const rows = snapshot.entries.map((row, index) => normalizeInventoryRow(row, "loader", index));
+			for (const row of rows) row.key = `loader:${row.entryId}:${row.key}`;
+			return {
+				state: "ok",
+				source: "loader",
+				presetId: void 0,
+				rows: rows.filter((row) => row.moduleName === MCP_MODULE),
+				resources: rows.find((row) => row.moduleName === MCP_RESOURCES_MODULE) ?? null,
+			};
+		}
+
+		/**
+		 * Resource-plugin wording. `enabled` is configuration; only `active` is mounted.
+		 * @param row - normalized resource-plugin row, or null when absent.
+		 * @returns a display phrase, or null when there is no row.
+		 */
+		function resourcePhaseLabel(row) {
+			if (row === null || row === void 0) return null;
+			if (row.enablement === "disabled") return "已禁用";
+			if (row.enablement === "conditional" && row.fiberPhase === null) return "条件未知";
+			if (row.fiberPhase === "active") return "已挂载";
+			if (row.fiberPhase === "failed") return "加载失败";
+			if (row.fiberPhase === "loading") return "加载中";
+			if (row.fiberPhase === "pending") return "等待加载";
+			if (row.fiberPhase === "unloading") return "卸载中";
+			return "未挂载";
+		}
+
+		/**
+		 * Identity of one successful read. `undefined` and `null` preset projections
+		 * are deliberately different keys: the former means "capability not ready",
+		 * the latter means "the session explicitly names no preset".
+		 * @param sessionId - current Session id.
+		 * @param presetId - current preset projection value.
+		 * @returns a collision-free string key for provenance comparisons.
+		 */
+		function readKeyOf(sessionId, presetId) {
+			const preset = presetId === void 0 ? "u" : presetId === null ? "n" : `s:${presetId}`;
+			return `${String(sessionId)}\u0000${preset}`;
+		}
+
+		/**
+		 * The single MCP state model consumed by the dock, banner, summary and section.
+		 *
+		 * Keeping this pure and centralized is deliberate: the previous scattered
+		 * branches disagreed about precedence (connected vs failed), stale/global
+		 * presentation, disabled vs unconfigured, and whole-read failure. Every surface
+		 * now reads the same answer.
+		 * @param input - read phase, payload, projected inventory and tool summary.
+		 * @returns one view model for every MCP surface.
+		 */
+		function deriveMcpView({ phase, error, payload, currentReadKey, payloadKey, failedKey, inventory, connectedServers, totalMcpTools }) {
+			const tools = payload?.tools;
+			const rows = inventory.rows;
+			const failedRows = rows.filter((row) => row.enablement !== "disabled" && row.fiberPhase === "failed");
+			const conditionalRows = rows.filter((row) => row.enablement === "conditional" && row.fiberPhase === null);
+			const enabledRows = rows.filter((row) => row.enablement !== "disabled");
+			const pendingRows = enabledRows.filter(
+				(row) => row.fiberPhase === null || row.fiberPhase === "pending" || row.fiberPhase === "loading" || row.fiberPhase === "unloading",
+			);
+			const connected = connectedServers.length > 0;
+			const stale = tools?.stale === true;
+			const global = tools?.scope === "global";
+			const toolsCurrent = tools !== void 0 && tools.error === void 0 && tools.scope === "agent" && stale !== true;
+			const base = {
+				kind: "unknown",
+				tone: "warn",
+				word: "未知",
+				note: "",
+				summary: "未知",
+				mark: "unknown",
+				count: null,
+				badge: null,
+				failedRows,
+				showFault: false,
+				serverCurrent: false,
+				serverQualifier: "",
+			};
+			const make = (patch) => {
+				const warning = inventory.warning === void 0 ? "" : ` · 配置审计：${inventory.warning}`;
+				const note = `${patch.note ?? base.note}${warning}`;
+				return {
+					...base,
+					...patch,
+					note,
+					tooltip: `MCP：${patch.word ?? base.word}${note ? ` · ${note}` : ""}`,
+				};
+			};
+
+			if (payload === void 0) {
+				return failedKey === currentReadKey || phase === "failed"
+					? make({ kind: "read-failed", tone: "error", word: "读取失败", note: String(error ?? "未知错误"), summary: "读取失败", mark: "error" })
+					: make({ kind: "pending", tone: "warn", word: "读取中", note: "", summary: "读取中", mark: "pending" });
+			}
+			// A failed read stays failed while the reader retries. Loading must not
+			// resurrect the last successful payload before a new success lands.
+			if (failedKey === currentReadKey) {
+				return make({ kind: "read-failed", tone: "error", word: "本次读取失败", note: String(error ?? "未知错误"), summary: "本次读取失败", mark: "error", serverQualifier: "上次成功读数" });
+			}
+			// The same Session can change preset without remounting this component.
+			// Old payload + new preset rows is a mixed-generation lie, so the old
+			// snapshot is non-current until a read for the new key succeeds.
+			if (payloadKey !== currentReadKey) {
+				return make({ kind: "stale-generation", tone: "warn", word: "当前配置读数未就绪", note: "上次成功读数属于其他 preset，已隐藏", summary: "配置已切换", mark: "unknown", serverQualifier: "上次 preset 读数" });
+			}
+			if (phase === "failed") {
+				return make({ kind: "read-failed", tone: "error", word: "本次读取失败", note: String(error ?? "未知错误"), summary: "本次读取失败", mark: "error", serverQualifier: "上次成功读数" });
+			}
+			if (tools?.error !== void 0) {
+				return make({ kind: "tools-error", tone: "error", word: "工具清单读取失败", note: String(tools.error), summary: "读取失败", mark: "error" });
+			}
+			if (inventory.state === "error") {
+				return make({
+					kind: "inventory-error",
+					tone: "error",
+					word: "MCP 配置读取失败",
+					note: String(inventory.error ?? "未知错误"),
+					summary: connected ? `配置读取失败 · ${totalMcpTools} 个 MCP 工具` : "配置读取失败",
+					mark: "error",
+				});
+			}
+			if (inventory.state === "unknown") {
+				return make({ kind: "inventory-unknown", tone: "warn", word: "MCP 配置未知", note: String(inventory.error ?? "无法解析当前会话 preset"), summary: "配置未知", mark: "unknown" });
+			}
+			if (inventory.state === "pending") {
+				return make({ kind: "pending", tone: "warn", word: "读取中", note: "", summary: "读取中", mark: "pending" });
+			}
+			const dataQualifier = stale
+				? `上次活跃时（${formatWhen(tools.recordedAt)}）`
+				: global
+					? "部署级注册表"
+					: "";
+			// Independent Loader failure outranks non-current tool readings. The
+			// failure stays visible, but stale/global numbers keep their qualifier
+			// and never turn back into a green current count.
+			if (failedRows.length > 0) {
+				return make({
+					kind: "client-failed",
+					tone: "error",
+					word: "MCP 客户端加载失败",
+					note: `${failedRows.length} 个客户端加载失败${connected ? ` · ${dataQualifier || "当前读数"} ${totalMcpTools} 个 MCP 工具` : ""}`,
+					summary: `${failedRows.length} 个客户端加载失败${connected ? ` · ${dataQualifier || "当前读数"} ${totalMcpTools} 个工具` : ""}`,
+					mark: "warning",
+					showFault: true,
+					serverCurrent: toolsCurrent,
+					serverQualifier: dataQualifier,
+				});
+			}
+			if (stale) {
+				return make({
+					kind: "non-current-stale",
+					tone: "warn",
+					word: "上次活跃时的读数",
+					note: `${totalMcpTools} 个 MCP 工具 · ${formatWhen(tools.recordedAt)}`,
+					summary: `上次活跃时 · ${totalMcpTools} 个 MCP 工具`,
+					mark: "unknown",
+					serverQualifier: dataQualifier,
+				});
+			}
+			if (global) {
+				return make({
+					kind: "non-current-global",
+					tone: "warn",
+					word: "部署级注册表",
+					note: `${totalMcpTools} 个 MCP 工具 · 非本会话视图`,
+					summary: `部署级注册表 · ${totalMcpTools} 个 MCP 工具`,
+					mark: "unknown",
+					serverQualifier: dataQualifier,
+				});
+			}
+			if (!toolsCurrent) {
+				return make({ kind: "non-current", tone: "warn", word: "非当前值", note: "", summary: "非当前值", mark: "unknown" });
+			}
+			if (conditionalRows.length > 0) {
+				return make({ kind: "conditional-unknown", tone: "warn", word: "MCP 配置条件未知", note: "preset row 的条件表达式尚未由 Loader 求值", summary: "配置条件未知", mark: "unknown" });
+			}
+			if (connected) {
+				// The row count is NOT proof here: tools can be observed while the
+				// configuration projection resolves zero client rows (a different
+				// preset generation, or no roster). Stating "0 enabled clients" next
+				// to "observed N tools" is a contradiction the reader cannot resolve,
+				// so the note only says what the registry actually proves.
+				return make({
+					kind: "observed",
+					tone: "ok",
+					word: "已观察到 MCP 工具",
+					// No follow-up clause. The word above is the complete set of facts
+					// the registry proves; the configuration is shown by the MCP row
+					// below, and there is no separate per-server connection signal in
+					// any host payload to qualify. A "rest is unknown" disclaimer
+					// names nothing the reader can point at — it is noise dressed as
+					// a status, and it appeared on three surfaces at once.
+					note: "",
+					summary: `${totalMcpTools} 个 MCP 工具`,
+					mark: "count",
+					count: totalMcpTools,
+					badge: totalMcpTools,
+					serverCurrent: true,
+				});
+			}
+			if (enabledRows.length > 0) {
+				return make({
+					kind: "empty-view",
+					tone: "warn",
+					word: "本会话视图里没有 MCP 工具",
+					note: pendingRows.length > 0 ? "可能仍在加载，也可能被本会话的工具限制挡住" : "可能未连接，也可能被本会话的工具限制挡住",
+					summary: "本会话视图里没有工具",
+					mark: "unknown",
+				});
+			}
+			if (rows.length > 0) {
+				return make({ kind: "disabled", tone: "warn", word: "MCP 已全部停用", note: `${rows.length} 个客户端条目存在，但全部已停用`, summary: "已全部停用", mark: "close" });
+			}
+			return make({ kind: "unconfigured", tone: "warn", word: "未配置 MCP", note: "没有客户端条目，也没有工具", summary: "未配置", mark: "close" });
+		}
+
+		/**
 		 * Per-row MCP mark. A phase icon replaces a bare status dot: the dot read as
 		 * an unlabeled bullet, while these icons carry the same meaning as the
 		 * Loader phase vocabulary. This is a LOADER phase, not connection health —
@@ -811,7 +1135,8 @@ function computePlacement(rect, viewport) {
 		 */
 		function mcpPhaseIcon(row) {
 			const size = 13;
-			if (!row.enabled) return h(ui.IconPauseOutlineRegular, { size });
+			if (row.enablement === "disabled") return h(ui.IconPauseOutlineRegular, { size });
+			if (row.enablement === "conditional" && row.fiberPhase === null) return h(ui.IconClockOutlineRegular, { size });
 			if (row.fiberPhase === "failed") return h(ui.IconWarningOutlineRegular, { size });
 			if (row.fiberPhase === "active") return h(ui.IconCheckCircleOutlineRegular, { size });
 			if (row.fiberPhase === "loading") return h(ui.IconLoadingOutlineRegular, { size });
@@ -909,21 +1234,14 @@ function computePlacement(rect, viewport) {
 				readBundles(remote, signal),
 				readTools(connection, sessionId, signal),
 			]);
-			// Shape-validate the inventory snapshot here, at the load boundary: the
-			// panel below assumes it is an array and would otherwise throw (and a throw
-			// from `load` blanks the whole slot). A missing or malformed snapshot is
-			// "no rows", not a crash.
-			const entries = Array.isArray(inventory?.snapshot?.entries) ? inventory.snapshot.entries : [];
+			// Keep inventory raw. The current session's preset projection is only available
+			// inside RuntimeStrip, so the authoritative MCP-row projection happens there
+			// rather than being frozen here without the session's composition identity.
 			return {
 				skills,
 				inventory,
 				bundles,
 				tools,
-				mcpRows: entries.filter((entry) => entry.moduleName === MCP_MODULE),
-				// The resource plugin is mounted once, not per server; keep it apart so
-				// it never inflates the server list.
-				mcpResources:
-					entries.find((entry) => entry.moduleName === MCP_RESOURCES_MODULE) ?? null,
 				loadedAt: new Date().toLocaleTimeString(),
 			};
 		}
@@ -968,7 +1286,12 @@ function computePlacement(rect, viewport) {
 
 		/** One configured MCP client row: dot, row id, and its Loader state. */
 		function McpRow({ row }) {
-			const state = row.enabled ? "已启用" : "已停用";
+			const state =
+				row.enablement === "conditional"
+					? row.fiberPhase === null ? "条件未知" : "已启用"
+					: row.enablement === "disabled"
+						? "已停用"
+						: "已启用";
 			return h(
 				"div",
 				{
@@ -985,7 +1308,7 @@ function computePlacement(rect, viewport) {
 				h("span", { style: { fontSize: 12.5, fontWeight: 600 } }, rowLabel(row.entryId)),
 				h("span", { style: { marginLeft: "auto" } }, h(
 					ui.Tag,
-					{ tone: row.enabled ? (row.fiberPhase === "failed" ? "danger" : "success") : "quiet" },
+					{ tone: row.fiberPhase === "failed" ? "danger" : row.fiberPhase === "active" ? "success" : "quiet" },
 					`${state} · ${row.fiberPhase ?? "无状态"}`,
 				)),
 			);
@@ -1228,16 +1551,9 @@ function SkillsSection({ skills }) {
 	return h(
 		"div",
 		null,
-		h(GroupHeading, {
-			icon: h(ui.IconSkillOutlineRegular, { size: 13 }),
-			name: "技能",
-			// A failed read gets NO badge, not a "0": "could not read" and "there are
-			// none" are different claims, and the section body already states which one
-			// this is. Printing 0 would turn our own failure into a fact about the
-			// session.
-			count: skills.error === void 0 ? entries.length : void 0,
-			note: "本会话可见",
-		}),
+		// The heading moved to the panel's summary row, which now owns the name, the
+		// count and the qualifier. A section renders only its body, so "how many" is
+		// stated in one place instead of two that can drift apart.
 		skills.error !== void 0
 			? h(
 					"div",
@@ -1264,104 +1580,68 @@ function SkillsSection({ skills }) {
  * @param props - connected servers, configured rows, the state words, and the
  *   callback that reopens the fault explanation.
  */
-function McpSection({ tools, inventory, mcpResources, mcpRows, connectedServers, stateLabel, fault, onShowFault, query, searchInForce }) {
-	// A server survives when its own name matches, or it still has matching tools.
-	// The same `filterTools` the non-MCP section uses, applied per server, so a
-	// query that hits an MCP tool also narrows its server's list.
+function McpSection({ tools, inventory, inventoryProjection, connectedServers, view, onShowFault, query, searchInForce }) {
 	const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
-	// Whether a query is in force comes from RuntimeStrip, so this section cannot
-	// filter while the tools section has hidden the input that carries it.
 	const shownServers = !searchInForce
 		? connectedServers
 		: connectedServers
 				.map((server) => ({
 					...server,
-					// `total` keeps the server's real size next to the filtered list, so the
-					// block can say "匹配 1 / 共 28" instead of claiming the server has one.
 					total: server.tools.length,
 					filtered: true,
 					tools: filterTools(server.tools, needle),
 				}))
 				.filter((server) => server.tools.length > 0 || String(server.server).toLowerCase().includes(needle));
+	const emptyText = searchInForce
+		? `没有匹配「${query.trim()}」的 MCP 工具。`
+		: view.kind === "read-failed"
+			? "本次读取失败；下面若有列表，它是上次成功读数，不是当前状态。"
+			: view.kind === "non-current-global" || view.kind === "non-current-stale"
+				? "当前没有本会话的 MCP 工具读数。"
+				: "本会话视图里没有 MCP 工具；可能是未连接，也可能被本会话的工具限制挡住。";
 	return h(
 		"div",
 		null,
-		h(GroupHeading, {
-			icon: h(ui.IconGlobeOutlineRegular, { size: 13 }),
-			name: "MCP",
-			// No badge when the read failed. "Could not read" and "there are none" are
-			// different claims, and a failed read yields an empty `shownServers` — so a
-			// bare `shownServers.length` would print "0" and turn our own failure into a
-			// fact about the deployment. The skills and tools headings already refuse
-			// this; the MCP heading was the odd one out.
-			count: tools?.error !== void 0 ? void 0 : shownServers.length,
-			// The words the collapsed mark no longer prints: this heading is where
-			// "连接故障 / 未连接 / 读取失败 / N 个工具" is spelled out.
-			//
-			// Under an active query, `stateLabel` still names the UNFILTERED total
-			// ("28 个工具"). Putting that next to a list showing one tool is the same
-			// dishonesty as the arithmetic line had: say the list is filtered instead.
-			note: searchInForce ? `按「${query.trim()}」筛选` : stateLabel,
-		}),
-		// The connected list is the answer to "does it actually work": these servers
-		// have tools registered in the live registry.
 		tools.error !== void 0
-			? h(
-					"div",
-					{ style: { fontSize: 11.5, opacity: 0.7, padding: "4px 0" } },
-					`工具清单读取失败：${tools.error}`,
-				)
+			? h("div", { style: { fontSize: 11.5, opacity: 0.7, padding: "4px 0" } }, `工具清单读取失败：${tools.error}`)
 			: shownServers.length === 0
-				? h(
-						"div",
-						{ style: { fontSize: 11.5, opacity: 0.7, padding: "4px 0" } },
-						// A search that matched no MCP tool is OUR result, not a fact about
-						// connections: saying "no server connected" there would be a lie.
-						searchInForce
-							? `没有匹配「${query.trim()}」的 MCP 工具。`
-							: "没有 MCP 服务器注册工具——即当前没有连上的服务器。",
-					)
-				: shownServers.map((server) => h(McpServerBlock, { key: server.server, server })),
-		// Configured rows the Loader carries, shown apart so a configured server with
-		// no tools is visible as exactly that.
-		inventory.error !== void 0
-			? h(
-					"div",
-					{ style: { fontSize: 11.5, opacity: 0.7, padding: "6px 0 0" } },
-					`Loader 条目读取失败：${inventory.error}`,
-				)
-			: mcpRows.length === 0
-				? null
-				: h(
-						"div",
-						null,
-						h(
-							"div",
-							{ style: { fontSize: 11, opacity: 0.6, padding: "8px 0 2px" } },
-							`已配置 ${mcpRows.length} 个客户端条目：`,
-						),
-						mcpRows.map((row) => h(McpRow, { key: row.entryId, row })),
+				? h("div", { style: { fontSize: 11.5, opacity: 0.7, padding: "4px 0" } }, emptyText)
+				: shownServers.map((server) =>
+						h(McpServerBlock, {
+							key: server.server,
+							server,
+							current: view.serverCurrent,
+							qualifier: view.serverQualifier,
+						}),
 					),
-		// The resource plugin decides whether configured servers expose readable
-		// resources at all, so its absence is information.
-		mcpResources == null
+		inventoryProjection.state === "error"
+			? h("div", { style: { fontSize: 11.5, opacity: 0.7, padding: "6px 0 0" } }, `MCP 配置读取失败：${inventoryProjection.error}`)
+			: inventoryProjection.state === "unknown"
+				? h("div", { style: { fontSize: 11.5, opacity: 0.7, padding: "6px 0 0" } }, `MCP 配置未知：${inventoryProjection.error}`)
+				: inventoryProjection.rows.length === 0
+					? null
+					: h(
+							"div",
+							null,
+							h(
+								"div",
+								{ style: { fontSize: 11, opacity: 0.6, padding: "8px 0 2px" } },
+								inventoryProjection.source === "preset"
+									? inventoryProjection.inferredDefault
+										? `按当前 default 推断（${inventoryProjection.presetId}）：`
+										: `当前 preset 定义（${inventoryProjection.presetId}）：`
+									: "Loader 配置：",
+							),
+							inventoryProjection.rows.map((row) => h(McpRow, { key: row.key, row })),
+						),
+		inventoryProjection.resources === null
 			? null
 			: h(
 					"div",
 					{ style: { fontSize: 11.5, opacity: 0.7, padding: "5px 0 0" } },
-					`资源工具：${mcpResources.enabled ? "已挂载" : "已禁用"}（${rowLabel(mcpResources.entryId)}）`,
+					`资源工具：${resourcePhaseLabel(inventoryProjection.resources)}（${rowLabel(inventoryProjection.resources.entryId)}）`,
 				),
-		h(
-			"div",
-			{ style: { fontSize: 11, opacity: 0.6, lineHeight: 1.5, paddingTop: 5 } },
-			"判据是工具注册表里存在 mcp__<server>__* 工具；注册表变化不会自动推送过来，这里只在你打开明细或点刷新时重读。",
-			"连不上、或连上但被本会话的工具限制挡住，都会让这个视图里没有它的工具——所以「本会话视图里没有」不等于「服务器没连上」。",
-		),
-		// The fault dialog is the one thing this section cannot restate, and a
-		// keyboard reader who dismissed it has no way to reopen it from the row (the
-		// row is one button; the mark inside it carries a mouse-only click). A real
-		// button here gives the dialog an equivalent, reachable path.
-		fault
+		view.showFault
 			? h(
 					"div",
 					{ style: { paddingTop: 4 } },
@@ -1381,14 +1661,11 @@ function McpSection({ tools, inventory, mcpResources, mcpRows, connectedServers,
 }
 
 /**
- * One connected MCP server: its tool count, and the tools themselves.
- * @param props - the server entry from the host's summary.
+ * One MCP server's observed tools. A green check is reserved for a CURRENT agent
+ * reading; deployment/remembered/old-on-refresh-failure data gets a neutral mark
+ * and an inline qualifier.
  */
-function McpServerBlock({ server }) {
-	// Under a query, `server.tools` is the FILTERED list, so printing its length as
-	// the server's tool count would report "0 个工具" for a server that matched by
-	// name but whose tools did not — a lie about the server, produced by our own
-	// filter. `total` is the unfiltered count, carried through by McpSection.
+function McpServerBlock({ server, current, qualifier }) {
 	const filtered = server.filtered === true;
 	const shown = server.tools.length;
 	return h(
@@ -1397,16 +1674,14 @@ function McpServerBlock({ server }) {
 		h(
 			"div",
 			{ style: { display: "flex", alignItems: "center", gap: 6 } },
-			h(ui.IconCheckCircleOutlineRegular, {
-				size: 13,
-				style: { color: "var(--dsw-alias-state-success-primary)" },
-			}),
+			current
+				? h(ui.IconCheckCircleOutlineRegular, { size: 13, style: { color: "var(--dsw-alias-state-success-primary)" } })
+				: h(ui.IconClockOutlineRegular, { size: 13, style: { color: "var(--dsw-alias-state-warn-primary)" } }),
 			h("span", { style: { fontSize: 12, fontWeight: 600 } }, server.server),
+			qualifier === "" ? null : h("span", { style: { fontSize: 10.5, opacity: 0.6 } }, qualifier),
 			h(
 				"span",
 				{ style: { marginLeft: "auto", fontSize: 11, opacity: 0.65 } },
-				// "匹配 1 / 共 28" while filtering: the reader can see both what their
-				// query found and how much the server actually offers.
 				filtered && typeof server.total === "number"
 					? `匹配 ${shown} / 共 ${server.total} 个工具`
 					: `${shown} 个工具`,
@@ -1416,12 +1691,6 @@ function McpServerBlock({ server }) {
 			? h(
 					"div",
 					{ style: { paddingLeft: 19, display: "flex", flexDirection: "column" } },
-					// Same row as the non-MCP list: the whole point of asking "what does
-					// the model get" includes what each tool is for.
-					// Index in the key, not just the name: an MCP tool whose raw name is
-					// empty (`mcp__srv__`) and its non-MCP twin both render as "". Since
-					// `ToolRow` owns a `useState` (the schema toggle), a duplicated key
-					// would let one row's expansion state appear on another.
 					server.tools.map((tool, index) => h(ToolRow, { key: `${index}:${tool.name}`, tool })),
 				)
 			: null,
@@ -1436,13 +1705,11 @@ function BundlesSection({ bundles }) {
 	// A failed read states its reason like the other groups; hiding the block would
 	// read as "no bundles" and defeat the panel's purpose.
 	if (bundles?.error !== void 0) {
+		// No heading here: the summary row owns the name, and a failed read is its note.
+		// The body still names the Remote, because that is the only actionable part.
 		return h(
 			"div",
 			null,
-			h(GroupHeading, {
-				icon: h(ui.IconCordisPluginOutlineRegular, { size: 13 }),
-				name: "插件包",
-			}),
 			h(
 				"div",
 				{ style: { fontSize: 11.5, opacity: 0.7, padding: "4px 0" } },
@@ -1454,12 +1721,8 @@ function BundlesSection({ bundles }) {
 	return h(
 		"div",
 		null,
-		h(GroupHeading, {
-			icon: h(ui.IconCordisPluginOutlineRegular, { size: 13 }),
-			name: "插件包",
-			count: enabled.length,
-			note: "profile 已启用",
-		}),
+		// The heading moved to the summary row, which counts the ENABLED bundles in the
+		// same place it names the group.
 		enabled.map((bundle) =>
 			h(
 				"div",
@@ -1484,7 +1747,7 @@ function BundlesSection({ bundles }) {
  * MCP" would be wrong by exactly that amount.
  * @param props - the host's `tools` block and the connected MCP servers.
  */
-	function ToolsSection({ tools, connectedServers, query, setQuery, searchInForce }) {
+	function ToolsSection({ tools, connectedServers, query, searchInForce }) {
 		// Every tool carries its own searchable text (built in asTool), so typing costs
 		// one substring test per tool rather than a schema walk per tool.
 		// Query state lives in RuntimeStrip so the MCP section can use the same box.
@@ -1568,325 +1831,316 @@ function BundlesSection({ bundles }) {
 	return h(
 		"div",
 		null,
-		h(GroupHeading, {
-			icon: h(ui.IconToolOutlineRegular, { size: 13 }),
-			name: "工具",
-			// The count must match the list right under it. Showing the grand total here
-			// is what made the row count look wrong: the MCP tools are listed in the MCP
-			// section above, so this section holds only the rest.
-			count: failed ? void 0 : local.length,
-			// The scope, stated rather than implied. It says "视图", not "可见": this reads
-			// the REGISTRY, so a plugin that filters tools out of the LLM request
-			// afterwards is not reflected here.
-			note: toolsNote(tools, failed),
-		}),
+		// The heading moved to the summary row. Two facts it used to state are now split
+		// on purpose: the badge is the length of THIS list (the MCP tools are listed in
+		// the MCP row above, so a grand total here made the row count look wrong), and
+		// the qualifier (`toolsNote`) is the row's tooltip — the only place the scope
+		// and the staleness can be stated without spending panel height.
 		meta.map((text, index) => h("div", { key: `meta-${index}`, style: metaStyle }, text)),
-			// Only offered when there is something to search: an input above an empty
-			// list is a control that cannot do anything.
-			failed || all.length === 0
-				? null
-				: h(
-						"div",
-						{
-							style: { display: "flex", alignItems: "center", gap: 4, margin: "4px 0 2px" },
-						},
-						h("input", {
-							type: "search",
-							value: query,
-							placeholder: "搜索工具（名字 / 描述 / 参数名，含 MCP）",
-							"aria-label": "搜索工具",
-							// Marks THIS input for the panel's Escape handler: that handler runs
-							// on the capture phase at `window`, so an Escape pressed here never
-							// reaches an input-level handler.
-							"data-ability-strip-search": "",
-							onChange: (event) => setQuery(event.target.value),
-							style: {
-								flex: 1,
-								minWidth: 0,
-								padding: "4px 7px",
-								// `font` BEFORE `fontSize`: it is a shorthand that resets the size,
-								// and React writes these in insertion order, so listing the size
-								// first made it a dead value.
-								font: "inherit",
-								fontSize: 11.5,
-								color: "inherit",
-								background: "color-mix(in srgb, currentColor 6%, transparent)",
-								border: "1px solid color-mix(in srgb, currentColor 14%, transparent)",
-								borderRadius: 6,
-								outline: "none",
-							},
-						}),
-						// Only when there is something to clear: a button that cannot do
-						// anything is a dead control. `onMouseDown` is prevented so the
-						// click does not blur the input first.
-						query === ""
-							? null
-							: h(
-									"button",
-									{
-										type: "button",
-										"aria-label": "清除搜索",
-										title: "清除搜索",
-										onMouseDown: (event) => event.preventDefault(),
-										onClick: () => setQuery(""),
-										style: {
-											padding: "3px 7px",
-											fontSize: 12,
-											lineHeight: 1,
-											border: "1px solid color-mix(in srgb, currentColor 14%, transparent)",
-											borderRadius: 6,
-											background: "color-mix(in srgb, currentColor 6%, transparent)",
-											color: "inherit",
-											cursor: "pointer",
-										},
-									},
-									"×",
-								),
-					),
 		body,
 	);
 }
 
-/**
- * The skills mark: a count, or the icon that says why there is no count.
- *
- * A component taking plain data, not a closure over the strip's state: the four
- * branches (unreadable / still loading / counted / no count) are the whole contract,
- * and each one can be driven without mounting the strip.
- * @param props - load phase, payload, and whether the load threw outright.
- */
-function SkillChip({ state, payload, loadFailed, skillCount }) {
-		const skills = payload?.skills;
-		let body;
-		if (skills?.error !== void 0)
-			body = h(ui.IconUnknownOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-error-primary)" },
-			});
-		else if (loadFailed)
-			// The whole load threw; there is no skills block to read. Saying
-			// "读取失败" beats a permanent "…".
-			body = h(ui.IconUnknownOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-error-primary)" },
-			});
-		else if (skillCount === void 0) body = h("span", MUTED, "…");
-		else body = h("span", COUNT, String(skillCount));
-		return h(
-			"span",
-			{
-				style: CHIP,
-				title:
-					skills?.error !== void 0 || loadFailed
-						? state.phase === "failed" && state.error !== void 0
-							? `读取失败：${state.error}`
-							: "技能清单读取失败"
-						: "本会话可见的 skill 数量",
-				"aria-label": "技能",
-			},
-			h(ui.IconSkillOutlineRegular, { size: 12 }),
-			body,
-		);
-}
 
 /**
- * The MCP mark: the connected-server count, or the icon naming the fault.
- *
- * `toolsCurrent` is what keeps this honest — a remembered or deployment-wide
- * answer must not print a live-looking server count.
- * @param props - load phase, payload, connected servers, and the state words.
+ * The dock's single MCP mark. It renders the shared view model and owns no state
+ * derivation of its own, so it cannot disagree with the banner or summary row.
+ * @param props - the shared MCP view and the fault-dialog opener.
  */
-function McpChip({
-	payload,
-	loadFailed,
-	connected,
-	enabledMcpRows,
-	mcpFault,
-	totalMcpTools,
-	toolsCurrent,
-	mcpStateLabel,
-	onShowFault,
-}) {
+function McpChip({ view, onShowFault }) {
 		let body;
-		if (payload === void 0)
-			body = loadFailed
-				? h(ui.IconUnknownOutlineRegular, {
-						size: 12,
-						style: { color: "var(--dsw-alias-state-error-primary)" },
-					})
-				: h("span", MUTED, "…");
-		else if (payload.tools?.error !== void 0)
-			body = h(ui.IconUnknownOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-error-primary)" },
-			});
-		// Amber question mark: this answer is not the session's current state
-		// (deployment catalog, or a remembered reading). Printing the count in
-		// green here is what made a deployment number look like this session's.
-		else if (!toolsCurrent)
-			body = h(ui.IconUnknownOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-warn-primary)" },
-			});
-		else if (connected)
-			body = h(
-				"span",
-				{ style: { ...COUNT, color: "var(--dsw-alias-state-success-primary)" } },
-				String(totalMcpTools),
-			);
-		else if (mcpFault)
-			// Red, not amber: amber reads as "not configured", red as
-			// "configured and broken".
-			body = h(ui.IconWarningOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-error-primary)" },
-			});
-		// Configured rows that registered nothing: still connecting, or masked out
-		// of this session's view by `tools.restrict()`. The strip cannot tell which,
-		// so it shows "unknown" rather than accusing the deployment of being down.
-		else if (enabledMcpRows.length > 0)
-			body = h(ui.IconUnknownOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-warn-primary)" },
-			});
-		else
-			body = h(ui.IconCloseOutlineRegular, {
-				size: 12,
-				style: { color: "var(--dsw-alias-state-warn-primary)" },
-			});
+		switch (view.mark) {
+			case "pending":
+				body = h("span", MUTED, "…");
+				break;
+			case "count":
+				body = h(
+					"span",
+					{ style: { ...COUNT, color: "var(--dsw-alias-state-success-primary)" } },
+					String(view.count),
+				);
+				break;
+			case "warning":
+				body = h(ui.IconWarningOutlineRegular, {
+					size: 12,
+					style: { color: "var(--dsw-alias-state-error-primary)" },
+				});
+				break;
+			case "error":
+				body = h(ui.IconUnknownOutlineRegular, {
+					size: 12,
+					style: { color: "var(--dsw-alias-state-error-primary)" },
+				});
+				break;
+			case "close":
+				body = h(ui.IconCloseOutlineRegular, {
+					size: 12,
+					style: { color: "var(--dsw-alias-state-warn-primary)" },
+				});
+				break;
+			default:
+				body = h(ui.IconUnknownOutlineRegular, {
+					size: 12,
+					style: { color: "var(--dsw-alias-state-warn-primary)" },
+				});
+		}
 		const label = h(
 			"span",
-			{ style: CHIP, title: `MCP：${mcpStateLabel}`, "aria-label": "MCP" },
+			// role=img permits an accessible name on this non-interactive span;
+			// a bare generic span does not. The parent row remains the one button.
+			{ role: "img", style: CHIP, title: view.tooltip, "aria-label": "MCP" },
 			h(ui.IconGlobeOutlineRegular, { size: 12 }),
 			body,
 		);
-		// A fault is the one case where the mark must be actionable: clicking it
-		// re-opens the explanation, so a reader who dismissed the dialog can get
-		// it back without hunting for it.
-		//
-		// It is a `span`, not a `<button>`, on purpose: this sits inside the row
-		// that is itself `role="button"`, and a native button inside a button-like
-		// element is invalid nesting — two tab stops for one visual row, and
-		// screen readers disagree about which one wins. The keyboard path to the
-		// dialog is the row itself (which opens the panel, whose MCP section states
-		// the fault) plus the dialog that opens by itself; this click is a mouse
-		// convenience layered on that, so it carries no role and no tab stop.
-		if (!mcpFault) return label;
+		if (!view.showFault) return label;
 		return h(
 			"span",
 			{
 				onClick: (event) => {
 					event.stopPropagation();
-					// The handler arrives as a prop. Reaching for the strip's own
-					// `setAlertOpen` here would be a ReferenceError: this component is a
-					// top-level sibling, not a closure inside RuntimeStrip.
 					onShowFault();
 				},
-				title: "MCP 连接故障：点击查看原因",
-				style: {
-					...CHIP,
-					cursor: "pointer",
-				},
+				title: "MCP 客户端加载失败：点击查看原因",
+				style: { ...CHIP, cursor: "pointer" },
 			},
 			label,
 		);
-}
+	}
 
-/**
- * The tools mark: this session's total, or the muted time of a past reading.
- * @param props - load phase and payload.
- */
-function ToolsChip({ payload, loadFailed }) {
-		const tools = payload?.tools;
 		/**
-		 * What this chip actually knows, as four distinct states.
+		 * The one-line status banner at the top of the panel.
 		 *
-		 * Collapsing them is how a wrong claim gets made: `scope` read off a missing
-		 * payload is `undefined`, which is not `"agent"`, so a naive check reports
-		 * "no active agent" before anything was asked — and a payload without a
-		 * tools block would report one too. Each state answers for itself.
+		 * This is the sentence the collapsed row no longer carries: the dock keeps a
+		 * single MCP mark, so "connected / fault / not configured" has to be readable
+		 * somewhere it can be stated in full. A fault also gets its reopen button here,
+		 * because the dialog is the one place the reason (which lives in the Host log)
+		 * is named at all.
+		 * @param props - the state word, its long note, the tone, and the fault hook.
 		 */
-		const chipState =
-			payload === void 0
-				? loadFailed
-					? "unreadable"
-					: "pending"
-				: tools === void 0 || tools.error !== void 0
-					? "unreadable"
-					: tools.scope !== "agent"
-						? "no-agent"
-						: tools.stale === true
-							? "stale"
-							: "ready";
-		const chipStateBody = {
-			pending: () => h("span", MUTED, "…"),
-			unreadable: () =>
-				h(ui.IconUnknownOutlineRegular, {
-					size: 12,
-					style: { color: "var(--dsw-alias-state-error-primary)" },
-				}),
-			// No live agent for this session: a mark, never the deployment's number.
-			// The panel still shows that catalog, labelled for what it is.
-			"no-agent": () =>
-				h(ui.IconUnknownOutlineRegular, {
-					size: 12,
-					style: { color: "var(--dsw-alias-state-warn-primary)" },
-				}),
-			// A remembered answer is this session's own number from when its agent was
-			// alive. Muted, so it never looks like a live reading.
-			stale: () =>
-				h(
-					"span",
-					{ ...COUNT, opacity: 0.6 },
-					String(tools?.totalTools ?? 0),
-				),
-			ready: () => h("span", COUNT, String(tools?.totalTools ?? 0)),
-		}[chipState];
-		const stateTitle = {
-			pending: "工具清单读取中",
-			unreadable: "工具清单读取失败",
-			"no-agent": "该会话暂无活跃 agent，读不到它自己的工具视图（在会话里发一条消息后即可读取）",
-			stale: `上次活跃时（${formatWhen(tools?.recordedAt)}）的工具总数：${tools?.totalTools ?? 0}；当前无活跃 agent`,
-			ready: `本会话 agent 被提供的工具总数（含 MCP）：${tools?.totalTools ?? 0}`,
-		}[chipState];
-		return h(
-			"span",
-			{ style: CHIP, title: stateTitle, "aria-label": "工具" },
-			h(ui.IconToolOutlineRegular, { size: 12 }),
-			chipStateBody(),
-		);
-}
-
-		/** Group heading: an icon, the group name, and its count. */
-		function GroupHeading({ icon, name, count, note }) {
+		function StateBar({ tone, word, note, fault, onShowFault }) {
+			const color = {
+				ok: "var(--dsw-alias-state-success-primary)",
+				warn: "var(--dsw-alias-state-warn-primary)",
+				error: "var(--dsw-alias-state-error-primary)",
+			}[tone] ?? "var(--dsw-alias-label-tertiary)";
 			return h(
 				"div",
 				{
+					// Addressable on its own: the fault dialog also contains the words
+					// "MCP 客户端加载失败", so a check that reads the whole tree cannot tell
+					// the banner from the dialog — and would pass while the banner lied.
+					"data-ability-strip-banner": "",
 					style: {
 						display: "flex",
 						alignItems: "center",
-						gap: 6,
-						padding: "8px 0 4px",
+						gap: 7,
+						padding: "6px 8px",
+						margin: "2px 2px 6px",
+						borderRadius: 6,
+						background: "color-mix(in srgb, currentColor 5%, transparent)",
+						fontSize: 11.5,
 					},
 				},
-				icon,
-				h("span", { style: { fontSize: 12, fontWeight: 600 } }, name),
-				count === void 0 ? null : h(ui.Tag, { tone: "neutral" }, String(count)),
-				note === void 0
+				h("span", {
+					"aria-hidden": true,
+					style: { width: 7, height: 7, borderRadius: "50%", flex: "none", background: color },
+				}),
+				h("span", { style: { color, fontWeight: 600, flex: "none" } }, word),
+				h(
+					"span",
+					{
+						style: {
+							opacity: 0.62,
+							minWidth: 0,
+							overflow: "hidden",
+							textOverflow: "ellipsis",
+							whiteSpace: "nowrap",
+						},
+					},
+					note,
+				),
+				fault
+					? h(
+							"span",
+							{ style: { marginLeft: "auto", flex: "none" } },
+							h(
+								ui.Button,
+								{
+									variant: "ghost",
+									size: "sm",
+									"aria-label": "查看 MCP 故障原因",
+									onClick: onShowFault,
+								},
+								"查看原因",
+							),
+						)
+					: null,
+			);
+		}
+
+		/**
+		 * One summary row: the whole count, and the disclosure that opens its section.
+		 *
+		 * The panel is four answers, not four essays. Each row states its own count so
+		 * the first screen can be read without scrolling; every row starts collapsed
+		 * and a group's body appears only when its row is clicked.
+		 *
+		 * `title` carries the long qualifier the section used to print under its heading
+		 * (scope, staleness, why a count is missing). It is the same sentence the old
+		 * collapsed chips carried as tooltips, so the honest qualifier did not leave the
+		 * product — it moved one click in, next to the number it qualifies.
+		 * @param props - label, icon, short count, long note, optional badge, and state.
+		 */
+		function SummaryRow({ label, icon, summary, note, badge, expanded, onToggle, children }) {
+			return h(
+				"div",
+				{ style: { borderTop: "1px solid color-mix(in srgb, currentColor 8%, transparent)" } },
+				h(
+					"button",
+					{
+						type: "button",
+						// `${label} 明细`, not the bare group name: the dock's MCP mark is already
+						// named "MCP", and two elements with the same accessible name make "the
+						// row" and "the mark" indistinguishable to a screen reader — and to the
+						// checks that drive this tree. Prefixing keeps the visible label (WCAG
+						// 2.5.3: the accessible name contains it).
+						"aria-label": `${label} 明细`,
+						"aria-expanded": expanded,
+						title: note,
+						onClick: onToggle,
+						style: {
+							display: "flex",
+							alignItems: "center",
+							gap: 6,
+							width: "100%",
+							padding: "6px 4px",
+							background: "transparent",
+							border: "none",
+							color: "inherit",
+							font: "inherit",
+							textAlign: "start",
+							cursor: "pointer",
+						},
+					},
+					icon,
+					h("span", { style: { fontSize: 12, fontWeight: 600, flex: "none" } }, label),
+					badge === void 0 ? null : h(ui.Tag, { tone: "neutral" }, String(badge)),
+					h(
+						"span",
+						{
+							style: {
+								marginLeft: "auto",
+								fontSize: 11,
+								opacity: 0.65,
+								fontVariantNumeric: "tabular-nums",
+								minWidth: 0,
+								overflow: "hidden",
+								textOverflow: "ellipsis",
+								whiteSpace: "nowrap",
+							},
+						},
+						summary,
+					),
+					h(
+						"span",
+						{ "aria-hidden": true, style: { flex: "none", fontSize: 10, opacity: 0.5 } },
+						expanded ? "▾" : "▸",
+					),
+				),
+				expanded ? h("div", { style: { padding: "0 4px 6px" } }, children) : null,
+			);
+		}
+
+			/**
+	 * The panel's one search box.
+		 *
+		 * It sits at the top, not inside the tools row, because it narrows BOTH the MCP
+		 * row and the tools row. Inside the tools row it was reachable only after
+		 * expanding that row, while it silently filtered a section above it.
+		 * @param props - the shared query and its setter.
+		 */
+		function SearchBox({ query, setQuery }) {
+			return h(
+				"div",
+				{ style: { display: "flex", alignItems: "center", gap: 4, margin: "2px 2px 6px" } },
+				h("input", {
+					type: "search",
+					value: query,
+					placeholder: "搜索工具（名字 / 描述 / 参数名，含 MCP）",
+					"aria-label": "搜索工具",
+					// Marks THIS input for the panel's Escape handler: that handler runs on the
+					// capture phase at `window`, so an Escape pressed here never reaches an
+					// input-level handler.
+					"data-ability-strip-search": "",
+					onChange: (event) => setQuery(event.target.value),
+					style: {
+						flex: 1,
+						minWidth: 0,
+						padding: "4px 7px",
+						// `font` BEFORE `fontSize`: it is a shorthand that resets the size, and
+						// React writes these in insertion order, so the size would be dead.
+						font: "inherit",
+						fontSize: 11.5,
+						color: "inherit",
+						background: "color-mix(in srgb, currentColor 6%, transparent)",
+						border: "1px solid color-mix(in srgb, currentColor 14%, transparent)",
+						borderRadius: 6,
+						// Keep the host's focus-visible outline; removing it here cannot be
+						// restored by a global rule that only changes outline colour.
+					},
+				}),
+				// Only when there is something to clear: a button that cannot do anything is a
+				// dead control. `onMouseDown` is prevented so the click does not blur the input
+				// first.
+				query === ""
 					? null
-					: h("span", { style: { marginLeft: "auto", fontSize: 11, opacity: 0.6 } }, note),
+					: h(
+							"button",
+							{
+								type: "button",
+								"aria-label": "清除搜索",
+								title: "清除搜索",
+								onMouseDown: (event) => event.preventDefault(),
+								onClick: () => setQuery(""),
+								style: {
+									padding: "3px 7px",
+									fontSize: 12,
+									lineHeight: 1,
+									border: "1px solid color-mix(in srgb, currentColor 14%, transparent)",
+									borderRadius: 6,
+									background: "color-mix(in srgb, currentColor 6%, transparent)",
+									color: "inherit",
+									cursor: "pointer",
+								},
+							},
+							"×",
+						),
 			);
 		}
 
 		/** The docked strip. */
 		function RuntimeStrip(props) {
 			const { sessionId, load } = props;
+			// Session-scoped slots receive `useProjection` as a standard hook prop.
+			// The fallback keeps the component drivable by the render harness; in the
+			// real slot this reads the committed preset selection (string | null).
+			const useProjection = props.useProjection ?? (() => undefined);
+			const presetId = useProjection("agentPreset");
+			const currentReadKey = readKeyOf(sessionId, presetId);
 			const [open, setOpen] = React.useState(false);
 			// One query for the WHOLE tool surface, not just the non-MCP list. Both the
 			// tools section and the MCP section filter by it, so a search finds a tool
 			// whichever half of the catalogue registered it.
 			const [query, setQuery] = React.useState("");
-			const [state, setState] = React.useState({ phase: "idle" });
+			const [state, setState] = React.useState({
+				phase: "idle",
+				payload: void 0,
+				payloadKey: void 0,
+				payloadPresetId: void 0,
+				failedKey: void 0,
+				error: void 0,
+				refreshing: false,
+			});
 			// The fault dialog opens itself once per fault, and can be re-opened
 			// from the MCP mark (mouse) and from the detail panel (a real button).
 			// `acknowledged` remembers the fault the reader has already seen, so a
@@ -1943,6 +2197,7 @@ function ToolsChip({ payload, loadFailed }) {
 					// slot, so the inject face never has to carry it. Without one there is
 					// no catalog to read: stay pending rather than reporting a failure.
 					if (sessionId === void 0) return;
+					const readKey = currentReadKey;
 					// One read at a time. A slow Host must not be asked again before it
 					// answered: this call is dropped (and compensated) instead.
 					if (inFlight.current) {
@@ -1958,15 +2213,14 @@ function ToolsChip({ payload, loadFailed }) {
 					inFlight.current = true;
 					const id = requestId.current + 1;
 					requestId.current = id;
-					// A silent re-read (opening the panel or a mount) must not flip the
-					// strip into its loading state: that would repaint the row and, worse,
-					// look like a user-initiated read. Only an explicit refresh shows
-					// progress.
-					if (options?.silent !== true) {
-						// Keep the previous payload while re-reading so a refresh does not
-						// blank the strip mid-flight.
-						setState((prev) => ({ ...prev, phase: "loading", error: void 0 }));
-					}
+					// A retry after failure stays in the failed state until a new success lands;
+					// merely entering loading must not resurrect the old payload.
+					setState((prev) => ({
+						...prev,
+						refreshing: true,
+						phase: prev.failedKey === readKey ? "failed" : options?.silent === true ? prev.phase : "loading",
+						error: prev.failedKey === readKey ? prev.error : void 0,
+					}));
 					// Hard ceiling for one read. `loadAll` forwards this signal to the
 					// host route's `rpc.call`, so an abort actually cancels the request
 					// instead of only forgetting about it. Unmount aborts the same handle.
@@ -1983,10 +2237,24 @@ function ToolsChip({ payload, loadFailed }) {
 							// An unchanged payload does not re-render — but a previous failure
 							// must still be cleared, or the error line outlives the failure it
 							// reported (a silent success would leave "读取失败" on screen).
-							if (options?.silent === true && prev.phase === "ready" && samePayload(prev.payload, payload)) {
-								return prev;
+							if (
+								options?.silent === true &&
+								prev.phase === "ready" &&
+								prev.payloadKey === readKey &&
+								prev.failedKey === void 0 &&
+								samePayload(prev.payload, payload)
+							) {
+								return { ...prev, refreshing: false };
 							}
-							return { phase: "ready", payload };
+							return {
+								phase: "ready",
+								payload,
+								payloadKey: readKey,
+								payloadPresetId: presetId,
+								failedKey: void 0,
+								error: void 0,
+								refreshing: false,
+							};
 						});
 					} catch (error) {
 						if (id !== requestId.current) return;
@@ -2002,6 +2270,8 @@ function ToolsChip({ payload, loadFailed }) {
 							...prev,
 							phase: "failed",
 							error: controller.signal.aborted ? READ_ABORTED : describeError(error),
+							failedKey: readKey,
+							refreshing: false,
 						}));
 					} finally {
 						clearTimeout(timer);
@@ -2022,7 +2292,7 @@ function ToolsChip({ payload, loadFailed }) {
 						}
 					}
 				},
-				[sessionId],
+				[sessionId, presetId, currentReadKey],
 			);
 
 			// Unmount: cancel the in-flight read so it does not keep a Host request
@@ -2042,47 +2312,15 @@ function ToolsChip({ payload, loadFailed }) {
 			// changes, when the panel opens, and when the reader presses refresh.
 			// Nothing is pushed, no timer runs, and no connection is held open per tab.
 			//
-			// First read, once per Session. This is the whole "live" story now: the
-			// numbers are a reading, not a subscription, so they can lag until the reader
-			// asks again (opening the panel or pressing refresh does exactly that).
+			// First read once per Session, and again when the committed preset changes:
+			// changing composition can change the agent's tool view.
 			React.useEffect(() => {
 				void run();
-			}, [run, sessionId]);
+			}, [run, sessionId, presetId]);
 
 			const payload = state.payload;
-	// The single search predicate, shared by both tool sections.
-	//
-	// They used to derive it independently, with different conditions
-	// (`local.length > 0` in one, `connectedServers.length > 0` in the other). That
-	// allowed a state the reader could not escape: the tools section hid its input
-	// because it had no tools, while the MCP section kept filtering by a query with
-	// no visible control to clear it — recoverable only by reloading the page.
-	//
-	// The condition mirrors the input's own render gate (`failed || local.length === 0`
-	// hides it), so "the box is visible" and "the query is in force" are one fact.
-	const localToolCount = Array.isArray(payload?.tools?.local) ? payload.tools.local.length : 0;
-	const searchInForce =
-		typeof query === "string" &&
-		query.trim() !== "" &&
-		payload?.tools?.error === void 0 &&
-		localToolCount > 0;
-	// A query whose box has disappeared is dropped, not merely ignored: leaving it in
-	// state means reopening the panel — or coming back to this session — would
-	// silently re-apply a filter the reader can no longer see or clear.
-	React.useEffect(() => {
-		if (!searchInForce && query !== "") setQuery("");
-	}, [searchInForce, query]);
-			// The whole load failed before producing any payload (a thrown `loadAll`).
-			// The chips otherwise read `payload === void 0` as "not read yet" and would
-			// show "…" forever — the error text exists but sits below the fold. This
-			// flag lets every chip say "读取失败" instead of pretending nothing happened.
-			const loadFailed = state.phase === "failed" && payload === void 0;
-			const skillCount = payload?.skills?.entries?.length;
-			const mcpRows = payload?.mcpRows ?? [];
-			// The answer the whole MCP mark exists for: does at least one MCP server
-			// have a tool registered RIGHT NOW? A server that failed to connect
-			// registers none, so this is real connectivity, not configuration.
-			// Memoized because the dock re-renders on every composer keystroke.
+			const snapshotFresh = state.payloadKey === currentReadKey && state.failedKey !== currentReadKey;
+			const sectionPayload = snapshotFresh ? payload : void 0;
 			const connectedServers = React.useMemo(
 				() =>
 					(payload?.tools?.servers ?? []).map((server) => ({
@@ -2091,65 +2329,33 @@ function ToolsChip({ payload, loadFailed }) {
 					})),
 				[payload],
 			);
-			const connected = connectedServers.length > 0;
-			// Total MCP tools across all connected servers — the number the chip
-			// shows when connected (the icon already says "connected").
-			const totalMcpTools = connectedServers.reduce(
-				(sum, server) => sum + (server.tools?.length ?? 0),
-				0,
+			const totalMcpTools = connectedServers.reduce((sum, server) => sum + (server.tools?.length ?? 0), 0);
+			const inventoryProjection = React.useMemo(
+				() => projectMcpInventory(payload?.inventory, state.payloadPresetId),
+				[payload, state.payloadPresetId],
 			);
-
-			// Whether these numbers describe THIS session right now.
-			//
-			// A `global` answer is the deployment catalog and a `stale` one is this
-			// session's own numbers from an earlier moment. Neither may be rendered as
-			// current connectivity, and neither may raise a fault dialog: presenting them as
-			// "the MCP situation now" is the substitution this plugin refuses to make for the
-			// tools mark, and the MCP mark has to hold the same line.
-			const toolsState = payload?.tools;
-			const toolsCurrent =
-				toolsState !== void 0 &&
-				toolsState.error === void 0 &&
-				toolsState.scope === "agent" &&
-				toolsState.stale !== true;
-
-			// A fault, not merely an absence: MCP was CONFIGURED AND ENABLED, and yet
-			// nothing registered a tool. That is the case worth interrupting the reader
-			// for — it means servers that should work are not working, and the failure
-			// is otherwise invisible (it only reaches the Host log).
-			//
-			// A profile with no MCP rows, or with every row disabled, is NOT a fault:
-			// nagging about a feature the reader does not use would be noise, and noise
-			// gets the plugin uninstalled. A failed registry read is also not a fault
-			// claim — the strip cannot tell, so it must not accuse.
-			const enabledMcpRows = mcpRows.filter((row) => row.enabled);
-			// A row is "settled" only when its Loader lifecycle reached a terminal
-			// state: `active` (it should have registered tools) or `failed` (it could
-			// not). Everything else — `pending`, `loading`, `null` (disposed), and
-			// `unloading` — is mid-lifecycle or gone, and declaring a fault while a
-			// row is not settled would be a false alarm.
-			const stillConnecting = !enabledMcpRows.every(
-				(row) => row.fiberPhase === "active" || row.fiberPhase === "failed",
+			const mcpView = React.useMemo(
+				() =>
+					deriveMcpView({
+						phase: state.phase,
+						error: state.error,
+						payload,
+						currentReadKey,
+						payloadKey: state.payloadKey,
+						failedKey: state.failedKey,
+						inventory: inventoryProjection,
+						connectedServers,
+						totalMcpTools,
+					}),
+				[state.phase, state.error, payload, currentReadKey, state.payloadKey, state.failedKey, inventoryProjection, connectedServers, totalMcpTools],
 			);
-			const mcpFault =
-				payload !== void 0 &&
-				payload.tools?.error === void 0 &&
-				// Only a current agent-scoped answer may accuse. A deployment-catalog answer
-				// describes a different thing, and a remembered one describes an earlier moment —
-				// neither is evidence about this session's MCP wiring now.
-				toolsCurrent &&
-				enabledMcpRows.length > 0 &&
-				!stillConnecting &&
-				connectedServers.length === 0;
+			const mcpFault = mcpView.showFault;
+			const failedMcpRows = mcpView.failedRows;
 
-			// Pop the dialog the first time a fault is observed, and again only when the
-			// set of affected servers changes. The identity is the sorted row ids, so a
-			// recurring fault after a recovery still speaks up.
+			// Pop the dialog the first time an independent Loader failure is observed,
+			// and again only when the set of failed rows changes.
 			const faultKey = mcpFault
-				? enabledMcpRows
-						.map((row) => rowLabel(row.entryId))
-						.sort()
-						.join("|")
+				? failedMcpRows.map((row) => row.key).sort().join("|")
 				: void 0;
 			React.useEffect(() => {
 				if (faultKey === void 0) return;
@@ -2157,10 +2363,6 @@ function ToolsChip({ payload, loadFailed }) {
 				acknowledgedFault.current = faultKey;
 				setAlertOpen(true);
 			}, [faultKey]);
-			// When the fault clears, close the dialog and reset the dismissal state so
-			// the next occurrence of the same fault speaks up again. Without this,
-			// `alertOpen` stays true across the Modal's unmount/remount and the dialog
-			// would pop open with no user action.
 			React.useEffect(() => {
 				if (!mcpFault) {
 					setAlertOpen(false);
@@ -2168,86 +2370,74 @@ function ToolsChip({ payload, loadFailed }) {
 				}
 			}, [mcpFault]);
 
-			// Two independent marks, never merged into one count. Each distinguishes
-			// three states on purpose: not-read-yet (…), failed (读取失败), and a real
-			// answer. Collapsing the first two into "0"/"无" would report a fact the
-			// strip has not observed.
-			// One sentence for the MCP mark's tooltip and the panel heading. The
-			// collapsed row no longer prints it: the dock is a shared row, so the
-			// state is a glyph there and the words live in the tooltip and the detail.
-			const mcpStateLabel =
-				payload === void 0
-					? loadFailed
+			// One search predicate, shared by both tool sections. It depends only on
+			// whether the tool registry is readable and has anything to search — not on
+			// skills, and not only on the non-MCP bucket.
+			const localToolCount = Array.isArray(sectionPayload?.tools?.local) ? sectionPayload.tools.local.length : 0;
+			const hasSearchableTools =
+				sectionPayload?.tools?.error === void 0 && (localToolCount > 0 || connectedServers.length > 0);
+			const searchInForce = typeof query === "string" && query.trim() !== "" && hasSearchableTools;
+			React.useEffect(() => {
+				if (!searchInForce && query !== "") setQuery("");
+			}, [searchInForce, query]);
+
+			// The panel opens with every row collapsed: the summary counts are the
+			// first screen; a group's body appears only when its row is clicked.
+			const [expandedRows, setExpandedRows] = React.useState({});
+			const toggleRow = (key) => setExpandedRows((prev) => ({ ...prev, [key]: !prev[key] }));
+			React.useEffect(() => {
+				if (!searchInForce) return;
+				setExpandedRows((prev) => (prev.mcp && prev.tools ? prev : { ...prev, mcp: true, tools: true }));
+			}, [searchInForce]);
+
+			const renderMcpChip = () => h(McpChip, { view: mcpView, onShowFault: () => setAlertOpen(true) });
+
+			const unavailableSummary =
+				state.failedKey === currentReadKey ? "本次读取失败" : payload !== void 0 ? "配置已切换" : "读取中";
+			const skillsSummary =
+				!snapshotFresh
+					? unavailableSummary
+					: sectionPayload?.skills === void 0 || sectionPayload.skills.error !== void 0
 						? "读取失败"
-						: "读取中"
-					: payload.tools?.error !== void 0
-						? "工具清单读取失败"
-						: payload.tools?.stale === true
-							? `上次活跃时：${totalMcpTools} 个工具（非当前连接状态）`
-							: payload.tools?.scope !== "agent"
-								? `部署级注册表：${totalMcpTools} 个工具（非本会话视图）`
-								: connected
-									? `${totalMcpTools} 个工具`
-									: mcpFault
-										? "连接故障"
-										: enabledMcpRows.length > 0
-											? "本会话视图里没有 MCP 工具（可能未连接，也可能被本会话的工具限制挡住）"
-											: "未连接";
+						: `${sectionPayload.skills.entries?.length ?? 0} 个`;
+			const toolsSummary =
+				!snapshotFresh
+					? unavailableSummary
+					: sectionPayload?.tools?.error !== void 0
+						? "读取失败"
+						: sectionPayload?.tools === void 0
+							? "读取失败"
+							: sectionPayload.tools.stale === true
+								? `${localToolCount} 个非 MCP · 共 ${sectionPayload.tools.totalTools ?? 0} 个（上次活跃时）`
+								: sectionPayload.tools.scope !== "agent"
+									? "部署级注册表"
+									: `${localToolCount} 个非 MCP · 共 ${sectionPayload.tools.totalTools ?? 0} 个`;
+			const bundleCount = (sectionPayload?.bundles?.bundles ?? []).filter((bundle) => bundle.enabled).length;
+			const bundlesSummary =
+				!snapshotFresh
+					? unavailableSummary
+					: sectionPayload?.bundles?.error !== void 0
+						? "读取失败"
+						: `${bundleCount} 个已启用`;
 
-			const renderSkillChip = () => h(SkillChip, { state, payload, loadFailed, skillCount });
-
-			const renderMcpChip = () =>
-				h(McpChip, {
-					payload,
-					loadFailed,
-					connected,
-					enabledMcpRows,
-					mcpFault,
-					totalMcpTools,
-					toolsCurrent,
-					mcpStateLabel,
-					onShowFault: () => setAlertOpen(true),
-				});
-
-			// The third mark: how many tools this session's model is offered.
-			//
-			// `scope` is the whole point here. The host reads `tools.schemas(agent)`, and
-			// an agent exists only while its session is live in this Host process — the
-			// session controller resumes one on demand. After a restart, or for any
-			// session that has not run since, there is no agent, the host falls back to
-			// the deployment catalog, and that number is NOT this session's tool view.
-			// Printing it here is what made the strip look like it ignored the session,
-			// so a global answer renders as "unreadable", never as a count.
-			const renderToolsChip = () => h(ToolsChip, { payload, loadFailed });
-
-			// Tools first: it is the group the collapsed mark counts.
-			const toolsSection =
-				open && payload !== void 0
-					? h(ToolsSection, { tools: payload.tools, connectedServers, query, setQuery, searchInForce })
-					: null;
-
-			// Skills: the only group whose count the strip also shows collapsed.
-			const skillsSection = open && payload !== void 0 ? h(SkillsSection, { skills: payload.skills }) : null;
-
-			// MCP: connected servers, then the Loader rows behind them.
 			const mcpSection =
-				open && payload !== void 0
+				sectionPayload !== void 0
 					? h(McpSection, {
 							searchInForce,
 							query,
-							tools: payload.tools,
-							inventory: payload.inventory,
-							mcpResources: payload.mcpResources,
-							mcpRows,
+							tools: sectionPayload.tools,
+							inventoryProjection,
 							connectedServers,
-							stateLabel: mcpStateLabel,
-							fault: mcpFault,
+							view: mcpView,
 							onShowFault: () => setAlertOpen(true),
 						})
 					: null;
-
-			// Bundles last: it is context, not a capability the model is offered.
-			const bundlesSection = open && payload !== void 0 ? h(BundlesSection, { bundles: payload.bundles }) : null;
+			const skillsSection = sectionPayload !== void 0 ? h(SkillsSection, { skills: sectionPayload.skills }) : null;
+			const toolsSection =
+				sectionPayload !== void 0
+					? h(ToolsSection, { tools: sectionPayload.tools, connectedServers, query, searchInForce })
+					: null;
+			const bundlesSection = sectionPayload !== void 0 ? h(BundlesSection, { bundles: sectionPayload.bundles }) : null;
 
 			/**
 			 * Open or close the detail panel.
@@ -2320,11 +2510,7 @@ function ToolsChip({ payload, loadFailed }) {
 							cursor: "pointer",
 						},
 					},
-					renderSkillChip(),
-					h("span", { style: { height: 10, display: "flex" } }, h(Divider, { vertical: true })),
 					renderMcpChip(),
-					h("span", { style: { height: 10, display: "flex" } }, h(Divider, { vertical: true })),
-					renderToolsChip(),
 				),
 				state.phase === "failed"
 					? h(
@@ -2351,37 +2537,118 @@ function ToolsChip({ payload, loadFailed }) {
 								setTimeout(() => rowRef.current?.focus?.(), 0);
 							},
 								loadedAt: payload.loadedAt,
-								loading: state.phase === "loading",
+								loading: state.refreshing === true,
 								onRefresh: () => void run(),
 								// The panel owns the Escape key, so it is also the only place that
 								// can clear the search box: the capture-phase handler stops the
 								// event before the input would see it.
 								onClearSearch: () => setQuery(""),
 								children: [
-									h("div", { key: "skills" }, skillsSection),
-									h("div", { key: "s1", style: { height: 10 } }),
-									h("div", { key: "mcp" }, mcpSection),
-									h("div", { key: "s2", style: { height: 10 } }),
-									h("div", { key: "tools" }, toolsSection),
-									h("div", { key: "s3", style: { height: 10 } }),
-									h("div", { key: "bundles" }, bundlesSection),
+									h("div", { key: "status" }, h(StateBar, {
+										tone: mcpView.tone,
+										word: mcpView.word,
+										note: mcpView.note,
+										fault: mcpView.showFault,
+										onShowFault: () => setAlertOpen(true),
+									})),
+									hasSearchableTools
+										? h("div", { key: "search" }, h(SearchBox, { query, setQuery }))
+										: null,
+									h(
+										SummaryRow,
+										{
+											key: "mcp",
+											label: "MCP",
+											icon: h(ui.IconGlobeOutlineRegular, { size: 13 }),
+											summary: mcpView.summary,
+											note: mcpView.note,
+											badge: mcpView.badge,
+											expanded: expandedRows.mcp === true,
+											onToggle: () => toggleRow("mcp"),
+										},
+										mcpSection,
+									),
+									h(
+										SummaryRow,
+										{
+											key: "skills",
+											label: "技能",
+											icon: h(ui.IconSkillOutlineRegular, { size: 13 }),
+											summary: skillsSummary,
+											note: "本会话可见的 skill 数量",
+											badge: state.phase !== "failed" && payload.skills?.error === void 0 ? (payload.skills?.entries?.length ?? 0) : void 0,
+											expanded: expandedRows.skills === true,
+											onToggle: () => toggleRow("skills"),
+										},
+										skillsSection,
+									),
+									h(
+										SummaryRow,
+										{
+											key: "tools",
+											label: "工具",
+											icon: h(ui.IconToolOutlineRegular, { size: 13 }),
+											summary: toolsSummary,
+											note: toolRowNote(payload.tools, payload.tools?.error !== void 0 || payload.tools === void 0),
+											// No badge for a deployment catalog: that number is not this session's,
+											// and the badge is the most count-looking slot on the row.
+											badge:
+												state.phase !== "failed" &&
+												payload.tools?.error === void 0 && payload.tools?.scope === "agent"
+													? (payload.tools?.local?.length ?? 0)
+													: void 0,
+											expanded: expandedRows.tools === true,
+											onToggle: () => toggleRow("tools"),
+										},
+										toolsSection,
+									),
+									h(
+										SummaryRow,
+										{
+											key: "bundles",
+											label: "插件包",
+											icon: h(ui.IconCordisPluginOutlineRegular, { size: 13 }),
+											summary: bundlesSummary,
+											note: "profile 已启用的 bundle",
+											badge: state.phase !== "failed" && payload.bundles?.error === void 0 ? bundleCount : void 0,
+											expanded: expandedRows.bundles === true,
+											onToggle: () => toggleRow("bundles"),
+										},
+										bundlesSection,
+									),
+									h(
+										"details",
+										{ key: "crit", style: { marginTop: 6 } },
+										h(
+											"summary",
+											{ style: { fontSize: 10.5, opacity: 0.65, cursor: "pointer", padding: "3px 4px" } },
+											"判据与限制（2 条）",
+										),
+										h(
+											"div",
+											{ style: { fontSize: 10.5, opacity: 0.7, lineHeight: 1.55, padding: "2px 4px 4px" } },
+											"判据是工具注册表里存在 mcp__<server>__* 工具；注册表变化不会自动推送过来。读取发生在挂载、切换会话或预设、打开明细、点刷新这四件事上。",
+											h("br"),
+											"连不上、或连上但被本会话的工具限制挡住，都会让这个视图里没有它的工具——所以「本会话视图里没有」不等于「服务器没连上」。",
+										),
+									),
 								],
 							}),
 							document.body,
 						)
 					: null,
-				// The fault dialog. It is the one interruption this strip is allowed to
-				// make, and only for a real fault: MCP was configured and enabled, and
-				// nothing registered a tool. The dialog is this bundle's own `Modal`, so
-				// focus moving in and back out, the mask, Escape, and the portal are
-				// implemented above rather than borrowed from a Harness Client package.
+				// The fault dialog is the one interruption this strip is allowed to make, and
+				// only for independent failure evidence: a Loader row actually reached
+				// `failed`. An active row with no tools in this agent's view is ambiguous
+				// (connection failure OR tools.restrict), so it must stay a non-modal
+				// "unknown" state.
 				mcpFault
 					? h(
 							ui.Modal,
 							{
 								open: alertOpen,
 								onClose: closeAlert,
-								title: "MCP 连接故障",
+								title: "MCP 客户端加载失败",
 								closeLabel: "关闭",
 								footer: h(
 									ui.Button,
@@ -2399,42 +2666,53 @@ function ToolsChip({ payload, loadFailed }) {
 								h(
 									"div",
 									{ style: { lineHeight: 1.6 } },
-									`有 ${enabledMcpRows.length} 个已启用的 MCP 客户端，但没有任何一个注册了工具。`,
-									"这意味着它们的工具现在全部不可用。",
+									`有 ${failedMcpRows.length} 个已启用的 MCP 客户端加载失败。`,
+									"这不是「本会话视图里没有工具」：Loader 已经明确给出失败状态。",
 								),
 								h(
 									"div",
 									{ style: { display: "flex", flexDirection: "column", gap: 3 } },
-									enabledMcpRows.map((row) =>
-										h(
-											"div",
-											{
-												key: row.entryId,
-												style: {
-													display: "flex",
-													alignItems: "center",
-													gap: 6,
-													fontSize: 12,
-												},
-											},
-											h(ui.IconWarningOutlineRegular, {
-												size: 13,
-												style: { color: "var(--dsw-alias-state-error-primary)" },
-											}),
-											h("span", { style: { fontWeight: 600 } }, rowLabel(row.entryId)),
-											h(
-												"span",
-												{ style: { marginLeft: "auto", opacity: 0.6, fontSize: 11 } },
-												row.fiberPhase ?? "无状态",
+											failedMcpRows.map((row) =>
+												h(
+													"div",
+													{
+														key: row.key ?? row.entryId,
+														style: { fontSize: 12, padding: "2px 0" },
+													},
+													h(
+														"div",
+														{ style: { display: "flex", alignItems: "center", gap: 6 } },
+														h(ui.IconWarningOutlineRegular, {
+															size: 13,
+															style: { color: "var(--dsw-alias-state-error-primary)" },
+														}),
+														h("span", { style: { fontWeight: 600 } }, rowLabel(row.entryId)),
+														h(
+															"span",
+															{ style: { marginLeft: "auto", opacity: 0.6, fontSize: 11 } },
+															row.fiberPhase ?? "无状态",
+														),
+													),
+													// The host returns the real startup error in `diagnostic`; showing it here
+													// is required — claiming the page cannot show it is a false statement.
+													h(
+														"div",
+														{
+															style: { paddingLeft: 19, opacity: 0.7, fontSize: 11.5, wordBreak: "break-word" },
+														},
+														row.diagnostic ?? "宿主未提供具体报错",
+													),
+												),
 											),
-										),
-									),
-								),
+											),
 								h(
 									"div",
 									{ style: { opacity: 0.7, lineHeight: 1.6, fontSize: 11.5 } },
-									"常见原因：服务器进程没起来、地址或鉴权配置错误、连接在启动后掉线。",
-									"具体报错只写在宿主日志里，页面上拿不到——这是 DSH 目前的限制。",
+									// Do not name the host field to the reader, and do not frame a
+									// structural absence as a one-off miss: preset composition
+									// rows carry no error text by contract. Say what the
+									// absence means and list the common causes.
+									"若上面没有具体报错，说明这条失败没有可用的报错文本（preset 定义行按契约不带报错字段）；常见原因是服务器进程没起来、地址或鉴权配置错误、连接在启动后掉线。",
 								),
 							),
 						)
@@ -2450,6 +2728,7 @@ function ToolsChip({ payload, loadFailed }) {
 		function DetailPanel({ anchorRef, onClose, loadedAt, loading, onRefresh, onClearSearch, children }) {
 			const [pos, setPos] = React.useState(null);
 			const panelRef = React.useRef(null);
+			const hasFocused = React.useRef(false);
 			// `onClose` is a new function on every parent render. Holding it in a ref
 			// keeps the outside-click effect from tearing down and re-adding its
 			// listener on every render (a gap during which a mousedown could slip
@@ -2543,8 +2822,9 @@ function ToolsChip({ payload, loadFailed }) {
 			// page to reach the first control; parking focus here is the dialog
 			// contract. The anchor restores focus on close (in the parent's onClose).
 			React.useEffect(() => {
-				if (pos === null) return void 0;
+				if (pos === null || hasFocused.current) return void 0;
 				panelRef.current?.focus?.();
+				hasFocused.current = true;
 				return void 0;
 			}, [pos]);
 
@@ -2564,7 +2844,7 @@ function ToolsChip({ payload, loadFailed }) {
 					if (anchor !== null && anchor.contains(target)) return;
 					// Clicks inside the fault Modal must not close this panel: the Modal
 					// portals to <body> and its mask/buttons are outside the anchor.
-					if (target.closest?.('[role="dialog"][aria-modal]')) return;
+					if (target.closest?.('[role="dialog"][aria-modal], [data-ability-strip-modal-mask]')) return;
 					onCloseRef.current();
 				};
 				window.addEventListener("mousedown", onDown);
@@ -2583,6 +2863,7 @@ function ToolsChip({ payload, loadFailed }) {
 					id: "ability-strip-detail",
 					style: {
 						position: "fixed",
+						boxSizing: "border-box",
 						// Nothing is painted until the anchor has been measured, so the
 						// panel never flashes at the wrong corner.
 						...(pos === null ? { visibility: "hidden", top: 0, left: 0 } : pos),

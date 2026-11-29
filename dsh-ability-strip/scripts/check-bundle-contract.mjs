@@ -33,7 +33,8 @@ globalThis.window = {
  * (`references/practices.md`) forbids a plugin module from loading any Harness
  * Client package — they change without notice, a plain-JS plugin gets no type
  * check, and a component that throws blanks the slot entry. This bundle therefore
- * carries its own controls and references only `--dsw-alias-*` theme tokens. A
+ * carries its own controls and references host CSS custom properties (theme colours
+ * from `--dsw-alias-*`, plus `--dsw-radius-lg` for the corner radius). A
  * narrower allowlist turns that rule into a failing check instead of a comment.
  */
 const BASELINE = new Set([
@@ -117,7 +118,7 @@ if (harnessModules.length > 0) {
   problems.push(
     `loads Harness Client package(s) ${JSON.stringify(harnessModules)}; the shipped `
       + `cordis-plugin-development guidance (references/practices.md) forbids this — carry the `
-      + `controls locally and keep only --dsw-alias-* theme tokens`,
+      + `controls locally and use only host CSS custom properties (--dsw-alias-* for colour, --dsw-radius-lg for the corner)`,
   );
 }
 if (!required.includes("react")) problems.push("the bundle must load react");

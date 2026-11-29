@@ -17,7 +17,6 @@ import {
 	ROUTE_CHANNEL,
 	ROUTE_ENDPOINT,
 	readToolSummary,
-	splitMcpToolName,
 	summarizeMcpTools,
 	summarizeTools,
 	collectParamNames,
@@ -28,19 +27,22 @@ const check = (condition, message) => {
   if (!condition) problems.push(message);
 };
 
-// --- splitMcpToolName -----------------------------------------------------
-check(splitMcpToolName("mcp__local__read_file")?.server === "local", "plain mcp tool must yield its server");
-check(splitMcpToolName("mcp__local__read_file")?.tool === "read_file", "plain mcp tool must yield its tool");
-check(splitMcpToolName("read_file") === undefined, "a non-prefixed tool is not an MCP tool");
-check(splitMcpToolName("mcp__") === undefined, "a bare prefix carries no server");
-check(splitMcpToolName("mcp____tool") === undefined, "an empty server part is rejected");
-check(splitMcpToolName(undefined) === undefined, "a non-string name is rejected");
-
-// A server whose own name contains `__`: the split must be at the LAST separator,
-// otherwise `my__server` would be read as server `my` and tool `server__tool`.
-const nested = splitMcpToolName("mcp__my__server__tool");
-check(nested?.server === "my__server", "server names containing __ must survive the split");
-check(nested?.tool === "tool", "the tool part is whatever follows the last separator");
+// --- MCP namespace classification (no public-name reverse parsing) -------
+// The host contract forbids parsing mcp__<server>__<raw> back into identity:
+// both parts may contain __ and the name may be normalized/truncated. The only
+// safe fact is the namespace prefix; per-server attribution is not asserted.
+{
+  const flat = summarizeMcpTools([
+    { name: "mcp__my__server__tool__with__underscores", description: "d" },
+    { name: "read_file" },
+  ]);
+  check(flat.length === 1, "all MCP tools must live in one explicitly unattributed group");
+  check(
+    flat[0].tools[0].name === "mcp__my__server__tool__with__underscores",
+    "the FULL public name must be preserved, never split into a guessed server and tool",
+  );
+  check(flat[0].tools.length === 1, "non-MCP tools must never enter the MCP group");
+}
 
 // --- collectParamNames -----------------------------------------------------
 // These three feed the search index and the expanded row. They run on the FULL
@@ -82,15 +84,24 @@ const summary = summarizeMcpTools([
   { name: "read" },
   { name: "bash" },
 ]);
-check(summary.length === 2, "two servers must be reported");
-check(summary[0].server === "local" && summary[0].tools.length === 2, "local must carry its two tools");
-check(summary[1].server === "remote" && summary[1].tools[0].name === "search", "remote must carry its one tool");
+check(summary.length === 1, "MCP tools must form one unattributed group, not guessed servers");
+check(summary[0].tools.length === 3, "all three MCP tools must be counted regardless of server");
+check(
+  summary[0].tools.map((t) => t.name).join("|") === "mcp__local__read_file|mcp__local__write_file|mcp__remote__search",
+  "full public tool names must be shown, not reverse-parsed short names",
+);
 check(
   summary[0].tools[0].description === "Read a file from the MCP server",
   "a tool must carry its own description",
 );
-check(summary[0].tools[1].description === "", "a missing description must be an empty string, not undefined");
-check(summary[1].tools[0].description === "Search the web", "the description must be trimmed");
+check(
+  summary[0].tools.find((t) => t.name === "mcp__local__write_file").description === "",
+  "a missing description must be an empty string, not undefined",
+);
+check(
+  summary[0].tools.find((t) => t.name === "mcp__remote__search").description === "Search the web",
+  "the description must be trimmed",
+);
 check(
   summary.every((entry) => entry.server !== "read" && entry.server !== "bash"),
   "built-in tools must never be counted as MCP servers",
@@ -110,7 +121,10 @@ check(summarizeMcpTools(undefined).length === 0, "a missing registry reports no 
 const okSummary = readToolSummary({ tools: { schemas: () => [{ name: "mcp__local__x" }, { name: "read" }] } });
 check(okSummary.ok === true, "a working registry must succeed");
 check(okSummary.totalTools === 2, "every tool counts toward totalTools");
-check(okSummary.servers.length === 1 && okSummary.servers[0].server === "local", "only the MCP server is summarized");
+check(
+  okSummary.servers.length === 1 && okSummary.servers[0].tools[0].name === "mcp__local__x",
+  "only the MCP tool is summarized, with its full public name",
+);
 check(typeof okSummary.readAt === "string", "a read timestamp must be present");
 
 const failedSummary = readToolSummary({
@@ -135,7 +149,7 @@ const catalog = [
 	{ name: "read_img", description: "Describe an image" },
 ];
 const splitCatalog = summarizeTools(catalog);
-check(splitCatalog.servers.length === 2, "the MCP half must still be grouped per server");
+check(splitCatalog.servers.length === 1, "all MCP tools must be counted in one unattributed group");
 check(
 	JSON.stringify(splitCatalog.local.map((tool) => tool.name)) === JSON.stringify(["bash", "read", "read_img"]),
 	`every non-MCP tool must land in local, sorted, saw ${JSON.stringify(splitCatalog.local.map((tool) => tool.name))}`,
