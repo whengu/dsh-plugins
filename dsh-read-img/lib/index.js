@@ -44,18 +44,32 @@ export const MAX_QUESTION_CHARS = 1_000;
 /** Entries kept in the answer cache. */
 export const CACHE_LIMIT = 64;
 
+/**
+ * Fields the plugins-page form may edit live, and the only ones declared
+ * `volatile` below.
+ *
+ * Volatile is what puts a field in the settings form at all — the projection
+ * keeps nothing else, and a write to a non-volatile path is refused by the
+ * settings service — and it is also what hands `apply` a reference instead of a
+ * value. Everything outside this list stays activation-time configuration:
+ * `enabled` decides whether the tool is registered at all, and `timeoutMs` is
+ * fixed into `defineTool` when the tool is defined, so exposing either would be
+ * a switch that only looks live.
+ */
+export const LIVE_FIELDS = Object.freeze(["baseURL", "apiKey", "model", "maxTokens"]);
+
 /** Runtime schema for the read-img row. */
 export const Config = z.object({
   /** Master switch; false registers no tool at all. */
   enabled: z.boolean().default(DEFAULTS.enabled),
   /** OpenAI-compatible base URL. The plugin appends `/chat/completions`. */
-  baseURL: z.string().default(DEFAULTS.baseURL),
+  baseURL: z.string().default(DEFAULTS.baseURL).volatile(),
   /** API key sent as `Authorization: Bearer`; empty sends no auth header. */
-  apiKey: z.string().default(DEFAULTS.apiKey).role("secret"),
+  apiKey: z.string().default(DEFAULTS.apiKey).role("secret").volatile(),
   /** Vision model id served by that endpoint. */
-  model: z.string().default(DEFAULTS.model),
-  /** Max output tokens for one answer. */
-  maxTokens: z.number().default(DEFAULTS.maxTokens),
+  model: z.string().default(DEFAULTS.model).volatile(),
+  /** Max output tokens for one answer. Bounded in the schema, so a bad form value is refused at save time rather than at the next call. */
+  maxTokens: z.number().step(1).min(1).default(DEFAULTS.maxTokens).volatile(),
   /** Per-request deadline in milliseconds. */
   timeoutMs: z.number().default(DEFAULTS.timeoutMs),
   /** Largest local image accepted, in bytes. */
@@ -73,7 +87,7 @@ export const Config = z.object({
 });
 
 /**
- * Fill defaults once, so the tool never sees a half-populated config.
+ * Fill defaults on every read, so the tool never sees a half-populated config.
  * @param {Record<string, unknown> | undefined} config
  * @returns {typeof DEFAULTS}
  */
@@ -109,9 +123,60 @@ function assertPositive(value, field) {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`read-img: ${field} 必须是正数`);
 }
 
+/**
+ * Read the section as it stands right now.
+ *
+ * A `volatile()` field arrives as a reference whose `get()` answers the current
+ * value, so it must be read per use — resolving it once at activation is what
+ * makes a saved form value invisible to the running plugin. Non-volatile fields
+ * arrive as plain values, and so does a hand-built object in tests, which is why
+ * both shapes are accepted here rather than `.get()` being called blindly.
+ * @param {Record<string, any> | undefined} config
+ * @returns {Record<string, unknown>}
+ */
+export function liveConfig(config) {
+  const raw = config ?? {};
+  const resolved = { ...raw };
+  for (const key of LIVE_FIELDS) {
+    const field = raw[key];
+    if (field !== null && typeof field === "object" && typeof field.get === "function") {
+      resolved[key] = field.get();
+    }
+  }
+  return resolved;
+}
+
 /** Cache key for a local image: content hash, so re-encoded paths share an entry. */
 function digestOf(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+/**
+ * Identity of the configuration an answer was produced under.
+ *
+ * The cache is keyed by image and question, so without this a model or endpoint
+ * saved on the plugins page would keep answering from the previous model's
+ * entries — a saved value that looks ignored. Hashed so a literal ASCII key never
+ * sits in a cache key, and covering every field the request body or auth header
+ * is built from. A response that lands after a config change is stored under the
+ * signature it was requested with, so it cannot pollute the new configuration.
+ * @param {ReturnType<typeof normalizeConfig>} config
+ * @returns {string}
+ */
+function answerSignatureOf(config) {
+  return createHash("sha256")
+    .update(
+      [
+        config.baseURL,
+        config.model,
+        config.apiKey,
+        config.maxTokens,
+        config.prompt,
+        config.thinking ? "1" : "0",
+      ].join("\u0000"),
+    )
+    .digest("hex")
+    .slice(0, 16);
 }
 
 /**
@@ -128,13 +193,14 @@ export function createReader({ getConfig, cache, fetchImpl, readFileImpl }) {
 
   return async function read(args, exec) {
     const config = getConfig();
+    const signature = answerSignatureOf(config);
     const cwd = exec?.agent?.session?.header?.cwd ?? process.cwd();
     const target = toTarget(args?.path, cwd);
     const rawQuestion = typeof args?.question === "string" ? args.question.trim() : "";
     const question = rawQuestion.slice(0, MAX_QUESTION_CHARS);
 
     if (target.kind === "url") {
-      const cacheKey = `url\u0000${target.url}\u0000${question}`;
+      const cacheKey = `url\u0000${signature}\u0000${target.url}\u0000${question}`;
       const cached = cache.get(cacheKey);
       if (cached !== undefined) return cached;
       const answer = await callVision(config, target.url, question, exec?.signal, fetchImpl);
@@ -143,7 +209,7 @@ export function createReader({ getConfig, cache, fetchImpl, readFileImpl }) {
     }
 
     const { bytes, mime } = await readFile(target.path, config.maxImageBytes);
-    const cacheKey = `file\u0000${digestOf(bytes)}\u0000${question}`;
+    const cacheKey = `file\u0000${signature}\u0000${digestOf(bytes)}\u0000${question}`;
     const cached = cache.get(cacheKey);
     if (cached !== undefined) return `${cached}\n\n(image: ${target.path})`;
 
@@ -208,8 +274,11 @@ export function registerReadImg(ctx, getConfig) {
  * @param {Record<string, unknown> | undefined} config
  */
 export function apply(ctx, config) {
-  const normalized = normalizeConfig(config);
-  const getConfig = () => normalized;
+  // Re-read on every access, never cached: a value saved on the plugins page has
+  // to reach the next tool call without a reload, and the loader does not
+  // re-activate the row for a volatile write. Same shape as the shipped
+  // providers, whose option closures call `.get()` per use.
+  const getConfig = () => normalizeConfig(liveConfig(config));
   ctx.inject(["tools"], (toolCtx) => {
     if (!getConfig().enabled) return;
     registerReadImg(toolCtx, getConfig);

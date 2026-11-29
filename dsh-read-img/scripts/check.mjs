@@ -55,6 +55,12 @@ check(
 );
 check(pkg.exports?.["."] === "./lib/index.js", 'exports["."] 必须指向 ./lib/index.js');
 check(pkg.exports?.["./cordis.patch.yml"] === "./cordis.patch.yml", 'exports["./cordis.patch.yml"] 缺失');
+// The browser half is loaded by the specifier `<package>/client`; a bundle that
+// advertises one without exporting it installs and then silently renders no page.
+check(
+  pkg.dsh?.client === undefined || pkg.exports?.["./client"] === "./lib/client.js",
+  'dsh.client 存在时 exports["./client"] 必须指向 ./lib/client.js（缺了配置页不会出现）',
+);
 
 const required = [
   "lib/index.js",

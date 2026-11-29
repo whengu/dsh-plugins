@@ -1,7 +1,13 @@
 # dsh-read-img — bundle patch
 #
-# 一个 entry、一个工具。端点参数在 profile 层（profile 的 cordis.patch.yml 里
-# `- id: read-img` + `config:`）提供；插件自己不存设置，也没有浏览器半边。
+# 一个 entry、一个工具。行 id 必须是 `read-img`：浏览器半边按
+# `dsh-read-img#<行 id>` 给这一行注册配置页（plugins.row.config），
+# 改掉这里的 id 就等于把配置页解绑（页面还在，控件没了）。
+#
+# 四个字段可以在插件页里热改：baseURL / apiKey / model / maxTokens
+# （lib/index.js 的 LIVE_FIELDS + volatile）。其余字段只能在 profile 的
+# `- id: read-img` + `config:` 里给，因为它们要么决定是否注册工具
+# （enabled），要么在注册工具那一刻就被算死了（timeoutMs）。
 - insert:
     - id: read-img
       name: 'dsh-read-img'

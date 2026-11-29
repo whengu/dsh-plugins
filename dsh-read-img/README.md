@@ -1,6 +1,6 @@
 # dsh-read-img
 
-状态：仓库源码 **0.1.6**，**已于 2026-11-09 装入 `web` profile 并实测生效**（模型配置沿用被替换掉的第三方 `tool-vision`：`baseURL` `http://192.168.155.44:8000/llm-router-buss/v1`、`model` `group/vision`、`maxTokens` 24096）。0.1.6 的本地验证：`check` 通过、离线用例 42/42、插件用例 11/11（无需 `node_modules`）、live 用例在无 provider 配置时**明确 skip**。**纯 Host 侧插件**（无 `dsh.client`），不涉及浏览器 `Ctrl+F5`。注意：**新装** bundle 可经 HMR 激活（当日实测：装完未重启 Host，`read_img` 即可调用）；而**替换**已安装包的宿主 JS 才需要重启 Host（见仓库根 [INSTALL.md §15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。
+状态：仓库源码 **0.1.7**，**尚未打包、尚未装入 profile**（线上 `web` profile 仍是 0.1.6）。0.1.7 起插件带**浏览器半边**：侧栏「插件」→ `dsh-read-img` → `read-img` 行会多一个**配置**入口，可热改 `baseURL` / `apiKey` / `model` / `maxTokens`，保存后**下一次** `read_img` 就用新值（不用重启 Host）。浏览器半边要**刷新页面**才出现；替换已安装包的宿主 JS 仍需重启 Host（见仓库根 [INSTALL.md §15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。0.1.7 的本地验证：`node scripts/check.mjs` 通过、`node --test` 全绿（含新加的活配置、缓存签名、客户端装配契约三组用例）。
 
 ## 作用
 
@@ -36,16 +36,24 @@ read_img(path, question?)
 ## 运行要求（`engines.dsh`）
 
 ```json
-"engines": { "dsh": ">=0.2.0-rc.2", "node": ">=22" }
+"engines": { "dsh": ">=0.2.2-rc.1", "node": ">=22" }
 ```
 
 - **只有下限，没有上界**。上界（原先的 `>=0.2.0-rc.2 <0.3.0`）会让 dsh 的版本闸门在**安装时直接拒绝** 0.3.x——一次正常的官方升级就变成「插件不可用」。`check` 现在会拒绝任何带空间隔或 `^`/`~` 的写法。
-- **下限依据**：本插件只用到四类宿主契约，`@deepseek-ai/dsh@0.2.0-rc.2` 的发行包内逐条存在——`tools/pre-execute` 事件与 `PreToolDecision.kind: "deny"`（`dsh-tools@0.2.0-rc.2` 的 `lib/types/index.d.ts`）、`defineTool` 的 `output.schema`/`output.render`（同包 `lib/index.js`）、`llm/stream` 入参里的 `tools?: ToolSchema[]`（`dsh-llm@0.2.0-rc.2` 的 `lib/types/types.d.ts`）、会话头的绝对 `cwd`（`dsh-session@0.2.0-rc.2`）。更早的版本没有核实，因此不声明支持。
+- **下限为什么从 `0.2.0-rc.2` 抬到 `0.2.2-rc.1`**：0.1.7 的浏览器半边依赖这一版才有的契约——`plugins.row.config` 插件行配置 slot（keyed by `<包名>#<行 id>`）、settings 表单只投影 `volatile()` 字段、以及 `form.mutate(ops, expectedRevision)` 这条写入口。这些在 `0.2.0-rc.2` 里没有，声明支持会更早的版本等于让用户装上后配置页不出现。
+- **下限依据（Host 半边）**：`tools/pre-execute` 事件与 `PreToolDecision.kind: "deny"`、`defineTool` 的 `output.schema`/`output.render`、`llm/stream` 入参里的 `tools?: ToolSchema[]`、会话头的绝对 `cwd`。
 - **`peerDependencies` 不参与版本闸门**：dsh 自己的判定逻辑是「有 `engines.dsh` 时由它单独决定，忽略 peerDependencies」（`dsh-app-boot/lib/index.js` 的 `unmetRequirements` 注释）。那两个 optional peer 只是「这些名字来自宿主」的文档，不作为版本要求。
 
 ## 配置
 
-写在 profile 的 `cordis.patch.yml`，条目 id 为 `read-img`：
+**四个字段可以在图形界面里改**：侧栏「插件」→ `dsh-read-img` → `read-img` 行 → **配置**。
+
+- 可改：`baseURL`、`model`、`maxTokens`、`apiKey`。保存后**下一次** `read_img` 即生效，不需要重启、也不需要重开会话。
+- `apiKey` 输入框每次打开都是空的：这个值只允许写入、从不回传（`role("secret")` 在描述里被结构性抹掉）。**留空 = 保持已存的值**；填了才会覆盖。写入仍落在 profile 覆盖层，和手改下面的 `config:` 是同一个位置——它不回显，但不是加密存储。
+- 不在界面上：`enabled`（决定激活时是否注册工具）、`timeoutMs`（注册工具那一刻算死，改它只会变成"保存成功但硬超时不变"）、`maxImageBytes`、`thinking`、`hideTools`、`prompt`。这些仍写在 profile 里。
+- 配置页只在 `read-img` 这一行启用时存在：浏览器半边按包名挂在这一行上，关掉行，入口也一起消失（用插件页自己的行开关开回来）。
+
+其余字段写在 profile 的 `cordis.patch.yml`，条目 id 为 `read-img`：
 
 ```yaml
 - id: read-img
@@ -77,7 +85,7 @@ read_img(path, question?)
 
 - 本地图片以 base64 形式随请求发给配置的 `baseURL`；插件不在本地另存副本、不上传其他位置。
 - `http(s)` 目标由视觉端点去抓，本插件不下载；因此 `maxImageBytes` **只约束本地文件**，URL 目标不受它限制。
-- URL 结果按 **URL 字符串**缓存，同一地址内容变化不会自动失效（LRU 64 条，随进程重启清空）。
+- URL 结果按 **URL 字符串 + 配置签名**缓存，同一地址内容变化不会自动失效（LRU 64 条，随进程重启清空）。配置签名覆盖 `baseURL` / `model` / `apiKey` / `maxTokens` / `prompt` / `thinking`，所以在界面上换了模型或端点后，同一张图同一个问题**会重新请求**，不会拿到上一个模型缓存下来的答案。
 - 插件能读进程可读的任意图片路径——权限等同于执行它的那个进程。涉密图片不要交给不可信的端点。
 
 ## 隐藏官方的 `read_image`
@@ -137,7 +145,7 @@ node --test test/live.test.mjs          # 无 provider 配置 -> 1 skipped / exi
 
 ## 安装
 
-跨插件铁律（只从 tarball 安装、`dist/` 不可覆盖不可删、禁止目录 / `link:` 安装等）见仓库根 [INSTALL.md](../INSTALL.md)——本文件不复述，只放本插件自己的命令。本插件是**纯 Host 侧**插件：没有浏览器半边，不需要 `Ctrl+F5`；但升级/替换已安装包的宿主 JS 必须**重启 Host** 才加载新代码（[§15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。
+跨插件铁律（只从 tarball 安装、`dist/` 不可覆盖不可删、禁止目录 / `link:` 安装等）见仓库根 [INSTALL.md](../INSTALL.md)——本文件不复述，只放本插件自己的命令。0.1.7 起本插件**有浏览器半边**：装完或升级后要**刷新页面**，插件页的**配置**入口才会出现；宿主 JS 换新则必须**重启 Host** 才加载新代码（[§15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。
 
 ### 打包前检查（只读源码，不碰 profile）
 

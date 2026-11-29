@@ -1,28 +1,32 @@
 {
   "name": "dsh-read-img",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
-  "description": "One tool for DeepSeek Harness: read a local image file with an external OpenAI-compatible vision model. No hooks, no bridge, no UI.",
+  "description": "One tool for DeepSeek Harness: read a local image file with an external OpenAI-compatible vision model. Its endpoint, model and budget are configured on the plugins page.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "engines": {
-    "dsh": ">=0.2.0-rc.2",
+    "dsh": ">=0.2.2-rc.1",
     "node": ">=22"
   },
   "dsh": {
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/cache.test.mjs test/image.test.mjs test/vision.test.mjs test/hide-tools.test.mjs",
+    "test": "node --test test/cache.test.mjs test/image.test.mjs test/vision.test.mjs test/hide-tools.test.mjs test/client.test.mjs",
     "test:plugin": "node --test test/plugin.test.mjs",
     "test:live": "node --test test/live.test.mjs",
     "pack": "pnpm pack --pack-destination dist"
@@ -30,6 +34,7 @@
   "files": [
     "lib/index.js",
     "lib/cache.js",
+    "lib/client.js",
     "lib/hide-tools.js",
     "lib/image.js",
     "lib/vision.js",

@@ -12,9 +12,8 @@ import { registerHostModules } from "./host-packages.mjs";
 // checkout has no node_modules, so alias those two specifiers to the installed
 // dsh first (see test/host-packages.mjs) and only then load the plugin.
 registerHostModules();
-const { apply, createReader, DEFAULTS, MAX_QUESTION_CHARS, normalizeConfig, TOOL_NAME } = await import(
-  "../lib/index.js"
-);
+const { apply, Config, createReader, DEFAULTS, LIVE_FIELDS, MAX_QUESTION_CHARS, normalizeConfig, TOOL_NAME } =
+  await import("../lib/index.js");
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -98,6 +97,88 @@ test("apply: registers nothing when disabled", () => {
   const { ctx, registered } = fakeCtx();
   apply(ctx, config({ enabled: false }));
   assert.equal(registered.length, 0);
+});
+
+test("Config: exactly the form-editable fields are volatile", () => {
+  // Volatility is what puts a field in the plugins-page form and what hands
+  // `apply` a reference; a field that drifts out of this set is silently no
+  // longer editable, or silently an activation-time value again.
+  const volatile = Object.entries(Config.dict)
+    .filter(([, field]) => field.meta?.volatile === true)
+    .map(([key]) => key);
+  assert.deepEqual(volatile.sort(), [...LIVE_FIELDS].sort());
+  assert.equal(Config.dict.apiKey.meta.role, "secret", "the key must stay redacted in form responses");
+  assert.equal(Config.dict.enabled.meta?.volatile, undefined, "enabled decides registration, so it cannot be live");
+  assert.equal(Config.dict.timeoutMs.meta?.volatile, undefined, "timeoutMs is fixed when the tool is defined");
+});
+
+test("Config: a bad maxTokens is refused at save time, not at call time", () => {
+  assert.throws(() => Config({ maxTokens: 0 }), /expected number >= 1/);
+  assert.throws(() => Config({ maxTokens: 1.5 }), /multiple of 1|expected number/);
+  assert.doesNotThrow(() => Config({ maxTokens: 1 }));
+});
+
+test("apply: volatile fields are read per request, so a saved form value reaches the next call", async () => {
+  // The row arrives with references, the way the Loader hands over `volatile()`
+  // fields — not the plain object the other tests pass.
+  const { ctx, registered } = fakeCtx();
+  const live = {
+    baseURL: "http://one.example/v1",
+    model: "m/one",
+    apiKey: "k-one",
+    maxTokens: 1_000,
+  };
+  apply(
+    ctx,
+    Object.fromEntries(Object.entries(live).map(([key, value]) => [key, { get: () => live[key] }])),
+  );
+  const tool = registered[0];
+
+  const { impl, calls } = stubFetch();
+  const original = globalThis.fetch;
+  globalThis.fetch = impl;
+  try {
+    await tool.execute({ path: "https://example.com/a.png" }, {});
+
+    // Stands in for a write accepted on the plugins page: the references now
+    // answer the new values, and nothing re-activates the row.
+    Object.assign(live, {
+      baseURL: "http://two.example/v1",
+      model: "m/two",
+      apiKey: "k-two",
+      maxTokens: 2_000,
+    });
+    await tool.execute({ path: "https://example.com/b.png" }, {});
+  } finally {
+    globalThis.fetch = original;
+  }
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, "http://one.example/v1/chat/completions");
+  assert.equal(calls[1].url, "http://two.example/v1/chat/completions");
+  const body = JSON.parse(calls[1].init.body);
+  assert.equal(body.model, "m/two");
+  assert.equal(body.max_tokens, 2_000);
+  assert.equal(calls[1].init.headers.Authorization, "Bearer k-two");
+});
+
+test("reader: a changed model is not served from the previous answer cache", async () => {
+  const { impl, calls } = stubFetch();
+  let model = "m/one";
+  const read = createReader({
+    getConfig: () => normalizeConfig({ ...DEFAULTS, apiKey: "k-1", model }),
+    cache: new LruCache(4),
+    fetchImpl: impl,
+    readFileImpl: async () => ({ bytes: PNG, mime: "image/png" }),
+  });
+
+  await read({ path: "/a.png" }, {});
+  // Stands in for a model saved on the plugins page: same image, same question.
+  model = "m/two";
+  await read({ path: "/a.png" }, {});
+
+  assert.equal(calls.length, 2, "a different model must not answer from the previous model's entry");
+  assert.equal(JSON.parse(calls[1].init.body).model, "m/two");
 });
 
 test("reader: reads a file, appends the resolved path, and caches by content", async () => {
