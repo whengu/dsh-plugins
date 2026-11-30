@@ -214,6 +214,18 @@ function assertPollReminder(message) {
   assert.match(message.source.summary, /poll/);
 }
 
+function assertWaitReminder(message) {
+  const text = reminderText(message);
+  assert.ok(text.startsWith("<system-reminder>"), `提醒必须以 <system-reminder> 开头：${text}`);
+  for (const marker of ["你刚调用了等待工具", "与是否等待", "避免反复调用 wait_agent", "结束本轮"]) {
+    assert.ok(text.includes(marker), `等待提醒必须包含「${marker}」，实际：${text}`);
+  }
+  assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」（需求：用「避免」）");
+  assert.equal(message.source.kind, "subagent-wait-reminder");
+  assert.equal(message.source.form, "notice");
+  assert.match(message.source.summary, /wait/);
+}
+
 // --- wiring --------------------------------------------------------------
 
 test("wiring: registers the two waterfall hooks and nothing that intercepts calls", () => {
@@ -233,6 +245,7 @@ test("waterfall: next() is reached exactly once for every call, watched or not",
   const p = mount();
   const cases = [
     ["watched success", exec("subagent"), startedSubagent()],
+    ["watched wait", exec("wait_agent"), okText('{"timedOut":true}')],
     ["unwatched tool", exec("read_file"), okText("file body")],
     ["failed watched call", exec("list_agents"), failed("denied")],
     ["call without an agent", execWithoutAgent("subagent"), startedSubagent()],
@@ -309,6 +322,7 @@ test("failed calls: isError skips the reminder for every watched action", async 
   const cases = [
     { label: "subagent", name: "subagent" },
     { label: "subagent_fork", name: "subagent_fork" },
+    { label: "wait_agent", name: "wait_agent" },
     // Even a failure whose text looks like the render must be skipped: no child is running.
     { label: "renamed dispatch tool whose failure text starts with the render prefix", name: "delegate_task" },
   ];
@@ -339,6 +353,24 @@ test("poll: a successful list_agents call injects one poll reminder", async () =
   const contexts = injected(decision);
   assert.equal(contexts.length, 1);
   assertPollReminder(contexts[0]);
+});
+
+test("wait: a successful wait_agent call injects one wait reminder", async () => {
+  const p = mount();
+  const { decision, nextCalls } = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.equal(nextCalls, 1);
+  const contexts = injected(decision);
+  assert.equal(contexts.length, 1, "一次等待只注入一条提醒");
+  assertWaitReminder(contexts[0]);
+});
+
+test("wait: both timed-out and satisfied results are reminded", async () => {
+  const p = mount();
+  for (const text of ['{"timedOut":true}', '{"timedOut":false}']) {
+    await p.beginStep(AGENT_A);
+    const { decision } = await p.run(exec("wait_agent"), okText(text));
+    assert.equal(injected(decision).length, 1, `结果 ${text} 也应提醒：反复等待与结果无关`);
+  }
 });
 
 test("unrelated tools: the downstream decision is returned untouched", async () => {
@@ -429,16 +461,64 @@ test("step latch: repeated polls in one step are reminded once", async () => {
   assert.equal(injected(second.decision).length, 0);
 });
 
+test("step latch: repeated wait_agent calls in one step are reminded once", async () => {
+  const p = mount();
+  const first = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  const second = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  const third = await p.run(exec("wait_agent"), okText('{"timedOut":false}'));
+  assert.equal(injected(first.decision).length, 1, "本步第一次等待必须提醒");
+  assert.equal(injected(second.decision).length, 0, "同一步内重复等待不得重复提醒");
+  assert.equal(injected(third.decision).length, 0, "同一步内不同结果的等待也共用闩");
+  assert.equal(second.nextCalls, 1, "去重不得跳过下游瀑布");
+});
+
+test("step latch: wait is latched separately from dispatch and poll", async () => {
+  const p = mount();
+  const dispatch = await p.run(exec("subagent"), startedSubagent("sub-1"));
+  const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
+  const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  const waitAgain = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+
+  assert.equal(injected(dispatch.decision).length, 1);
+  assert.equal(injected(poll.decision).length, 1, "轮询闩不受等待影响");
+  assert.equal(injected(wait.decision).length, 1, "等待闩独立于另外两类");
+  assert.equal(injected(waitAgain.decision).length, 0, "等待闩只压同一步内的重复等待");
+});
+
+test("step latch: agent/pre-step re-arms the wait reminder for the next step", async () => {
+  const p = mount();
+  const stepOne = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.equal(injected(stepOne.decision).length, 1);
+
+  await p.beginStep(AGENT_A);
+  const stepTwo = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.equal(injected(stepTwo.decision).length, 1, "新 step 必须重新提醒");
+});
+
+test("step latch: wait latch is per agent", async () => {
+  const p = mount();
+  const a = await p.run(exec("wait_agent", AGENT_A), okText('{"timedOut":true}'));
+  const b = await p.run(exec("wait_agent", AGENT_B), okText('{"timedOut":true}'));
+  const aAgain = await p.run(exec("wait_agent", AGENT_A), okText('{"timedOut":true}'));
+
+  assert.equal(injected(a.decision).length, 1);
+  assert.equal(injected(b.decision).length, 1, "另一个 agent 的等待有自己的闩");
+  assert.equal(injected(aAgain.decision).length, 0, "回到第一个 agent，闩仍然有效");
+});
+
 // --- decision shape ------------------------------------------------------
 
 test("decision shape: the injected message is a user notice with a stable source", async () => {
   const p = mount();
   const dispatch = await p.run(exec("subagent"), startedSubagent("sub-1"));
   const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
-  const [dispatchMessage] = injected(dispatch.decision);
-  const [pollMessage] = injected(poll.decision);
+  const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  const [dispatchMessage, pollMessage, waitMessage] = injected(dispatch.decision).concat(
+    injected(poll.decision),
+    injected(wait.decision),
+  );
 
-  for (const message of [dispatchMessage, pollMessage]) {
+  for (const message of [dispatchMessage, pollMessage, waitMessage]) {
     assert.equal(message.role, "user");
     assert.equal(typeof message.id, "string", "消息必须带 id");
     assert.ok(message.id.length > 0, "消息 id 不能为空");
@@ -448,7 +528,9 @@ test("decision shape: the injected message is a user notice with a stable source
   }
 
   assert.notEqual(dispatchMessage.id, pollMessage.id, "两条消息必须是不同消息");
+  assert.notEqual(waitMessage.id, pollMessage.id, "等待提醒也必须是独立消息");
   assert.notEqual(dispatchMessage.source.summary, pollMessage.source.summary, "summary 应指明是哪类动作");
+  assert.notEqual(waitMessage.source.summary, pollMessage.source.summary, "等待的 summary 应与轮询区分");
 });
 
 test("decision shape: existing downstream contexts are kept after the reminder", async () => {

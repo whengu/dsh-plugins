@@ -39,7 +39,7 @@ push 被拒（`rejected (fetch first)`）不是意外，是并发改同一仓库
 | 插件 | 形态 | 版本（源码） | 已装版本 | 文档 |
 | --- | --- | --- | --- | --- |
 | [dsh-ability-strip](dsh-ability-strip/) | host + client 双半边 | 0.18.13 | `web` profile **0.18.13**（2026-11-27 装入，复审 PASS 0 阻塞；状态栏只留一个 MCP 标记，四行明细默认收起） | [README](dsh-ability-strip/README.md) · [HANDOFF](dsh-ability-strip/HANDOFF.md) |
-| [dsh-subagent-wait-reminder](dsh-subagent-wait-reminder/) | 纯 host 半边 | 0.1.1 | `web` profile **0.1.1**（2026-11-11 实测；0.1.1 只加测试，`lib/index.js` 与 0.1.0 逐字节相同） | [README](dsh-subagent-wait-reminder/README.md) · [HANDOFF](dsh-subagent-wait-reminder/HANDOFF.md) |
+| [dsh-subagent-wait-reminder](dsh-subagent-wait-reminder/) | 纯 host 半边 | 0.1.2 | `web` profile **0.1.2**（2026-11-30 实测；0.1.2 新增 wait_agent 反复等待提醒，机制与原有两类一致；纯 host 侧，生效需真机观察） | [README](dsh-subagent-wait-reminder/README.md) · [HANDOFF](dsh-subagent-wait-reminder/HANDOFF.md) |
 | [dsh-read-img](dsh-read-img/) | host + client 双半边 | 0.1.7 | `web` profile **0.1.7**（2026-11-29 装入；插件页的 `read-img` 行可热改 baseURL / apiKey / model / maxTokens。装没装上、生效没生效一律现查，别照本文档任何描述倒推） | [README](dsh-read-img/README.md) · [HANDOFF](dsh-read-img/HANDOFF.md) |
 | [dsh-turn-stats](dsh-turn-stats/) | host + client 双半边 | 0.4.2 | `web` profile **0.4.2**（2026-11-29 装入；0.4.2 改动为状态栏留白/间距与缓存文案。装没装上、生效没生效一律现查：`node scripts/verify-live.mjs dsh-turn-stats --session <会话 id>`，别照本文档任何描述倒推） | [README](dsh-turn-stats/README.md) · [HANDOFF](dsh-turn-stats/HANDOFF.md) |
 

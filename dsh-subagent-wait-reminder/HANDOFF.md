@@ -5,7 +5,7 @@
 
 ## 1. 这是什么，为什么存在
 
-**一句话**：dsh 宿主侧插件。主 agent 派发子智能体（`subagent`/`subagent_fork`）或查询其状态（`list_agents`）之后，在该 agent 的下一个 step 边界注入一条 system-reminder：「等完成通知，不要轮询」。
+**一句话**：dsh 宿主侧插件。主 agent 派发子智能体（`subagent`/`subagent_fork`）、查询其状态（`list_agents`）或调用等待工具（`wait_agent`，0.1.2 起）之后，在该 agent 的下一个 step 边界注入一条 system-reminder：「等完成通知，不要轮询或挂起」。
 
 **问题起源**（用户观察到的真实病灶）：agent 派发 subagent 后反复调用 `list_agents` 轮询，每次都要用户喊停才停。三层根因，全部在 DSH 运行时源码中定位到行号（见 [README.md](README.md) 机制表）：
 
@@ -53,6 +53,8 @@
 
 > **2026-11-09 测试补齐（0.1.1）注记**：只新增测试与文档。`lib\index.js`（`878A22AB18B45554` / 7268 B）与 `cordis.patch.yml` **逐字节未改**；`package.json` 仅改版本号与 `scripts`，`README.md` 更新验证段，新增 `test\reminder.test.mjs`。测试**不在 `files` 白名单**（不进包，tarball 形态与 0.1.0 相同）。本次**未打包、未安装**，线上仍 0.1.0。
 
+> **2026-11-30 第三类提醒（0.1.2）**：dsh 更新后 `wait_agent` 暴露给模型，用户观察到模型反复调用它把会话挂起；用户裁决保留工具、扩展本插件，按 `classify()` 新增 `wait` 一类（工具名 `wait_agent`），文案明确「完成通知与是否等待无关；避免反复调用；没独立工作就结束本轮」。**机制完全沿用**：同一条 `tools/post-execute`、同一套每 agent 每步闩、不新增事件、不拦截调用、不读 `timedOut`。用例 25 → 32；去掉 wait 检测的变异令 15 条断言红且退出码 1，还原后哈希逐字节一致。**纯 host 侧改动，按官方口径需重启 Host 才生效**；本轮未重启，生效待真机观察。
+
 ### 运行副本（只读）：`$DSH_HOME/profiles/web/node_modules/dsh-subagent-wait-reminder/`
 
 > 默认 `$DSH_HOME` 为 `~/.dsh`；随机器而异，不写死。
@@ -68,7 +70,7 @@
 
 ## 4. 工作机制速览（细节与源码行号见 README「机制」表）
 
-1. **检测**：`tools/post-execute` 瀑布，按 `exec.name` 分类（`subagent`/`subagent_fork` → dispatch；`list_agents` → poll）；派发工具改名有文本兜底（其固定返回 `started subagent `，全运行时唯一）。`isError` 跳过（失败/被拒调用没有子智能体在跑）。
+1. **检测**：`tools/post-execute` 瀑布，按 `exec.name` 分类（`subagent`/`subagent_fork` → dispatch；`list_agents` → poll；`wait_agent` → wait）；派发工具改名有文本兜底（其固定返回 `started subagent `，全运行时唯一）。`isError` 跳过（失败/被拒调用没有子智能体在跑）。
 2. **注入**：`PostToolDecision.additionalContexts` 携带 user 消息 → 注册表合入结果 → 循环在 step 边界接收 → 进入下一次模型请求。
 3. **去重**：`WeakMap<Agent, Set<action>>` 闩，一步内同类动作只注入 1 条（扇出 5 个只提醒 1 次）；`agent/pre-step` 清闩——**pre-step 在这里只做状态重置，绝不用于检测**（原因见 §5）。
 

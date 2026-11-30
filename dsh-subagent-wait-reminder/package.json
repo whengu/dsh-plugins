@@ -1,8 +1,8 @@
 {
   "name": "dsh-subagent-wait-reminder",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
-  "description": "Injects a system-reminder after subagent dispatch or list_agents polling: wait for the completion notice instead of polling.",
+  "description": "Injects a system-reminder after subagent dispatch, status polling, or wait_agent calls: wait for the completion notice instead of polling or parking the turn.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

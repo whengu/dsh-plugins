@@ -11,9 +11,14 @@
  * so it reaches for `list_agents` to feel like it is making progress.
  *
  * Fix: on the step boundary after either watched action — creating a subagent
- * (`subagent` / `subagent_fork`) or checking status (`list_agents`) — deliver
- * one reminder telling the model to wait for the completion notice instead of
- * polling.
+ * (`subagent` / `subagent_fork`), checking status (`list_agents`), or waiting on
+ * the caller's inbox (`wait_agent`) — deliver one reminder telling the model to
+ * wait for the completion notice instead of polling or parking the turn.
+ *
+ * The third action was added after dsh exposed `wait_agent` to the model: a
+ * timed-out wait followed by another wait has the same shape as the polling
+ * this plugin was written to stop. The tool stays available (it has legitimate
+ * `run_code` uses); the reminder is the intervention, as before.
  *
  * Mechanism, verified against the runtime this targets (dsh 0.2.1-rc.5):
  *
@@ -60,6 +65,9 @@ const DISPATCH_TOOLS = new Set(['subagent', 'subagent_fork'])
 /** The status-query tool whose call injects the poll reminder. */
 const POLL_TOOLS = new Set(['list_agents'])
 
+/** The inbox-wait tool whose call injects the wait reminder. */
+const WAIT_TOOLS = new Set(['wait_agent'])
+
 /** Fixed render of a successful dispatch (`started subagent <id>`), the rename fallback. */
 const DISPATCH_RENDER_PREFIX = 'started subagent '
 
@@ -80,6 +88,14 @@ const POLL_REMINDER = [
   '</system-reminder>',
 ].join('\n')
 
+const WAIT_REMINDER = [
+  '<system-reminder>',
+  '你刚调用了等待工具。等待本身不会带来子智能体的结果：完成通知由系统在子智能体结束时主动送达，与是否等待、等待多久无关。',
+  '避免反复调用 wait_agent 或用等待把本轮挂起；超时后再等一次不会加速通知结束。',
+  '继续做独立工作；没有独立工作就结束本轮，收到完成通知后再继续。',
+  '</system-reminder>',
+].join('\n')
+
 /**
  * Build one frozen reminder message.
  *
@@ -91,18 +107,22 @@ const POLL_REMINDER = [
  * @returns a user-role message carrying the reminder text.
  */
 function reminderMessage(action) {
+  const text = action === 'dispatch' ? DISPATCH_REMINDER : action === 'poll' ? POLL_REMINDER : WAIT_REMINDER
+  const summary = action === 'dispatch'
+    ? 'subagent dispatch: wait for the completion notice'
+    : action === 'poll'
+      ? 'subagent status poll: avoid repeating it'
+      : 'inbox wait: avoid repeating it'
   return Object.freeze({
     id: randomUUID(),
     role: 'user',
     content: Object.freeze([
-      Object.freeze({ type: 'text', text: action === 'dispatch' ? DISPATCH_REMINDER : POLL_REMINDER }),
+      Object.freeze({ type: 'text', text }),
     ]),
     source: Object.freeze({
       ...REMINDER_SOURCE,
       form: 'notice',
-      summary: action === 'dispatch'
-        ? 'subagent dispatch: wait for the completion notice'
-        : 'subagent status poll: avoid repeating it',
+      summary,
     }),
   })
 }
@@ -115,12 +135,13 @@ function reminderMessage(action) {
  *
  * @param exec - the tool execution (carries `name`, `agent`).
  * @param result - the tool result (carries `content`, `isError`).
- * @returns 'dispatch' | 'poll' | null.
+ * @returns 'dispatch' | 'poll' | 'wait' | null.
  */
 function classify(exec, result) {
   if (result.isError === true) return null
   if (DISPATCH_TOOLS.has(exec.name)) return 'dispatch'
   if (POLL_TOOLS.has(exec.name)) return 'poll'
+  if (WAIT_TOOLS.has(exec.name)) return 'wait'
   // Rename fallback: only the dispatch tool renders this fixed text.
   const text = (result.content ?? []).filter((block) => block?.type === 'text').map((block) => block.text).join('\n')
   return text.startsWith(DISPATCH_RENDER_PREFIX) ? 'dispatch' : null
