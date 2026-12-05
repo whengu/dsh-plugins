@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "浏览器标签生命周期",
+    "description": "向 agent-browser 发布 DSH 活会话 ID，每 5 分钟调用外部标签清理器，并在会话销毁后立即请求一次清理。需要外部清理器；本 bundle 不直接关闭标签，也不记录 token 或 CDP URL。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

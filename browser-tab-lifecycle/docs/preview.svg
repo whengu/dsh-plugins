@@ -1,0 +1,31 @@
+<svg width="640" height="300" viewBox="0 0 640 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="browser-tab-lifecycle-flow" x1="104" y1="86" x2="536" y2="220" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#EEF2FF"/>
+      <stop offset="1" stop-color="#EAF8F2"/>
+    </linearGradient>
+  </defs>
+  <rect x="52" y="62" width="116" height="156" rx="18" fill="url(#browser-tab-lifecycle-flow)"/>
+  <rect x="262" y="62" width="116" height="156" rx="18" fill="url(#browser-tab-lifecycle-flow)"/>
+  <rect x="472" y="62" width="116" height="156" rx="18" fill="url(#browser-tab-lifecycle-flow)"/>
+  <rect x="76" y="94" width="68" height="92" rx="8" fill="#FFFFFF" stroke="#658EFF" stroke-width="3"/>
+  <path d="M76 112H112L118 118H144" stroke="#658EFF" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="90" cy="105" r="3" fill="#658EFF"/>
+  <path d="M90 137H130M90 153H120" stroke="#9EB2FF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M188 140H242" stroke="#21A179" stroke-width="4" stroke-linecap="round"/>
+  <path d="M232 130L242 140L232 150" stroke="#21A179" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M298 86H342V190C342 197.18 336.18 203 329 203H286C278.82 203 273 197.18 273 190V101L286 86H298Z" fill="#FFFFFF" stroke="#4D6BFE" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M286 101H298L304 109" stroke="#4D6BFE" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="286" cy="125" r="4" fill="#21A179"/>
+  <circle cx="286" cy="145" r="4" fill="#21A179"/>
+  <circle cx="286" cy="165" r="4" fill="#21A179"/>
+  <path d="M299 125H329M299 145H329M299 165H319" stroke="#9EB2FF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M398 140H452" stroke="#21A179" stroke-width="4" stroke-linecap="round"/>
+  <path d="M442 130L452 140L442 150" stroke="#21A179" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M508 95C540.64 95 568 122.36 568 155C568 181.28 550.83 203.53 527 212.5" stroke="#4D6BFE" stroke-width="4" stroke-linecap="round"/>
+  <path d="M496 211.5L527 212.5L518 184.5" stroke="#4D6BFE" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="492" y="117" width="48" height="62" rx="7" fill="#FFFFFF" stroke="#21A179" stroke-width="3"/>
+  <path d="M492 130H510L515 135H540" stroke="#21A179" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M504 153H528M504 164H520" stroke="#8FD5BC" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M110 246H530" stroke="#C9D4F5" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 10"/>
+</svg>

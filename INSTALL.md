@@ -648,6 +648,7 @@ dsh plugin --profile web add ./dist/<包名>-<版本>.tgz
 - [dsh-subagent-wait-reminder/README.md](dsh-subagent-wait-reminder/README.md)（纯 Host 侧）
 - [dsh-read-img/README.md](dsh-read-img/README.md)（纯 Host 侧，单工具）
 - [dsh-turn-stats/README.md](dsh-turn-stats/README.md)（双半边，顶替 composer 药丸）
+- [browser-tab-lifecycle/README.md](browser-tab-lifecycle/README.md)（纯 Host 侧；2026-12-05 由 `link:` 违规安装改归 tarball 流程，教训记在其 HANDOFF）
 
 ---
 

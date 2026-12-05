@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Browser tab lifecycle",
+    "description": "Publishes DSH's live session IDs for agent-browser and runs the external tab sweeper every 5 minutes, plus once after session disposal. Requires the sweeper; this bundle does not close tabs itself or log tokens/CDP URLs.",
+    "detail": "docs/DETAIL.md"
+  }
+}

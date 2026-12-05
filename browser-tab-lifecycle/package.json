@@ -1,0 +1,34 @@
+{
+  "name": "browser-tab-lifecycle",
+  "version": "1.0.2",
+  "private": true,
+  "description": "Publish DSH live sessions for the agent-browser tab sweeper and request periodic or disposal-triggered sweeps.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "README.md",
+    "test/*.test.js"
+  ],
+  "engines": {
+    "dsh": "0.2.2-rc.5",
+    "node": ">=24.9.0"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
