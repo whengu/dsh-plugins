@@ -1,0 +1,33 @@
+{
+  "name": "dsh-auto-continue",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Continue a turn that the provider cut off at its output-token cap, within the same turn, instead of waiting for a human to send 继续.",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5",
+    "node": ">=22"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "lib/index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node test/self-test.mjs",
+    "pack": "pnpm pack --pack-destination dist"
+  }
+}
