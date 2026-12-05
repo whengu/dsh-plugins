@@ -20,25 +20,30 @@
  * this plugin was written to stop. The tool stays available (it has legitimate
  * `run_code` uses); the reminder is the intervention, as before.
  *
- * Mechanism, verified against the runtime this targets (dsh 0.2.1-rc.5):
+ * Mechanism — cited by lookup rather than by line number, because line numbers
+ * drift across releases. Check like this: `dsh --version`, then grep. An anchor
+ * that no longer hits means upstream changed shape and the claim beside it needs
+ * re-checking — do not trust this comment as evidence.
  *
- *   - `tools/post-execute` is a waterfall over every completed call
- *     (event signature in api-catalog:4476-4482). It fires once per actual
- *     execution, so no per-call de-duplication state is needed.
+ *   - `tools/post-execute` is a waterfall over every completed call. It fires
+ *     once per actual execution, so no per-call de-duplication state is needed.
+ *     Signature: grep `'tools/post-execute'` in dsh-tool-cordis
+ *     `lib/types/api-catalog.js` (one hit, read its `signature`).
  *   - A `PostToolDecision` may carry `additionalContexts: UserMessage[]`
- *     (api-catalog:6384). The registry merges them onto the result
- *     (dsh-tools:3601-3626); the loop accepts each at the step boundary
- *     (`acceptContext`, documented in dsh-agent-loop:504, consumed :572), so
- *     the reminder is present in the model's next request.
+ *     (grep `PostToolDecision`, same file). The registry merges them onto the
+ *     result (grep `decisionContexts` in dsh-tools `lib/pipeline.js`); the loop
+ *     accepts each at the step boundary (grep `inbox.splice("next-step"` in
+ *     dsh-agent-loop `lib/index.js`), so the reminder is present in the model's
+ *     next request.
  *   - `agent/pre-step` is NOT usable for detection: its payload is
  *     `messages: UserMessage[]` taken from `inbox.claim()` — inbound user
- *     traffic (api-catalog:4006, :6424; dsh-agent-loop:906-912). `tool-call`
- *     blocks live in AssistantMessage and results in `role: 'tool'`, so
- *     neither can appear there. The canonical reminder plugin detects in
- *     post-execute and uses the pre-step batch only to spot real user input
- *     (dsh-repeat-tool-reminder lib/index.js:2247-2264).
- *
- * Detection is by tool name, with one fallback: the dispatch tool's fixed
+ *     traffic (grep `'agent/pre-step'` in api-catalog; grep `inbox.claim(` in
+ *     dsh-agent-loop). `tool-call` blocks live in AssistantMessage and results
+ *     in `role: 'tool'`, so neither can appear there. The canonical reminder
+ *     plugin detects in post-execute and uses the pre-step batch only to spot
+ *     real user input (grep `ctx.on("tools/post-execute"` in
+ *     dsh-repeat-tool-reminder `lib/index.js`).
+ * * Detection is by tool name, with one fallback: the dispatch tool's fixed
  * result render survives a reconfigured `toolName`. `list_agents` has no such
  * fallback — a renamed status tool is not detected (known limitation).
  *
@@ -46,15 +51,75 @@
  * polls its own children gets the same reminder. That is intentional: the
  * anti-polling rule applies to any agent orchestrating children.
  *
- * Zero runtime dependencies beyond `node:crypto`.
+ * Second responsibility (v0.2.0): register the `interrupt_agent` tool.
+ *
+ * dsh v0.2.2-rc.1 turned model-side interruption off in its own compositions —
+ * `dsh-base` and the shipped `standard` / `ptc` / `cordis` presets set
+ * `config.interrupt: false` on `tool-subagent-control`, and the plugin's own
+ * default of `true` no longer applies to a web profile. The only path the
+ * upgrade guide offers is overriding the whole preset declaration, whose
+ * `config` is replaced wholesale: that trades one tool for a copy of the
+ * builtin plugin list which "does not automatically merge future changes"
+ * (`@deepseek-ai/dsh-agent-preset-registry` README, limitations). This plugin
+ * instead registers the tool itself and never touches a preset declaration.
+ *
+ * Contract, read off the runtime this targets (dsh 0.2.2-rc.5):
+ *
+ *   - The builtin tool is ~30 lines over two `subagents` calls: resolve the
+ *     name, then interrupt as an ancestor (`dsh-tool-subagent-control`, the
+ *     `interrupt_agent` registration). Name resolution grants nothing — the
+ *     service authorizes the resolved Session id (`dsh-subagent` README).
+ *   - `tools.register()` fails on a duplicate within one layer; across layers
+ *     the nearer definition shadows (`dsh-tools` register(), `dsh-scope`
+ *     README). So if a future dsh re-enables the builtin tool inside a preset,
+ *     that definition wins and this one is shadowed — a quiet, correct
+ *     retirement. A same-layer clash instead throws, which is the loud failure
+ *     this plugin wants.
+ *   - Registration is a fiber effect, so patch reloads re-run `apply()`
+ *     without stacking a second definition.
+ *   - Only the model-side tool is added. The builtin prompt section
+ *     `subagent:identity` is deliberately NOT re-registered: the official
+ *     plugin registers it before the interrupt gate, so a web profile already
+ *     has it and a duplicate would be noise.
+ *   - Registration lands in the layer this plugin's context lives in — the
+ *     global layer, because a profile patch row is mounted in the root
+ *     composition. `dsh-tools`' `view()` starts from
+ *     `layers.global.tools.entries()` for every scope, so a preset-bound Agent
+ *     inherits this tool; that is why it also reaches presets that mount no
+ *     delegation group. Nothing in a preset filters the inherited global layer
+ *     — the only `tools.restrict()` call site in the whole installation is
+ *     `dsh-subagent`'s child-agent `toolFilter`. Nearest layer wins on a name
+ *     clash (agent > preset > global), decided at read time in `view()`.
+ *   - The dispatch reminder above already tells the model to reach for
+ *     `interrupt_agent` only when aborting is the point; before v0.2.0 that
+ *     sentence named a tool the model did not have.
+ *
+ * Runtime dependencies: `node:crypto`, plus `defineTool` from
+ * `@deepseek-ai/dsh-tools` — supplied by the host at runtime, listed as an
+ * optional peer, with `engines.dsh` as the real gate. Using the host's
+ * `defineTool` rather than hand-building a definition keeps argument validation
+ * and schema projection on the host's own code path (this is also how
+ * `dsh-read-img` registers its tool). Tests reach the same module through
+ * `test/host-packages.mjs`, which aliases the specifier to the installed dsh and
+ * fails with the search path when it cannot — no stub, no silent skip.
  *
  * @module dsh-subagent-wait-reminder
  */
 
 import { randomUUID } from 'node:crypto'
 
+import { defineTool } from '@deepseek-ai/dsh-tools'
+
 /** Stable plugin id for the Loader row. */
 export const name = 'subagent-wait-reminder'
+
+/**
+ * Required services: the tool registry for the interrupt tool, and the subagent
+ * service it delegates to. Cordis activates the plugin only once both exist, so
+ * on a profile without a subagent service this plugin does not activate at all —
+ * see README「已知限制」.
+ */
+export const inject = ['tools', 'subagents']
 
 /** Source tag for injected messages; `form: 'notice'` is the runtime vocabulary. */
 const REMINDER_SOURCE = { kind: 'subagent-wait-reminder' }
@@ -68,13 +133,28 @@ const POLL_TOOLS = new Set(['list_agents'])
 /** The inbox-wait tool whose call injects the wait reminder. */
 const WAIT_TOOLS = new Set(['wait_agent'])
 
+/** Model-facing name of the interruption tool, deliberately the builtin's name. */
+const INTERRUPT_TOOL = 'interrupt_agent'
+
+/** What the model is told the tool does; the constraints are the point. */
+const INTERRUPT_DESCRIPTION = [
+  'Ask a subagent in your tree to stop its current work.',
+  'Returns as soon as the request is accepted, not when the target is quiet.',
+  'A local child stops only its current turn and stays available for follow-ups through send_message;',
+  'an external execution stops permanently and cannot receive follow-ups.',
+  'Agents the target created keep running.',
+  'Interrupting an agent that already finished is an accepted no-op.',
+].join(' ')
+
+/** Argument doc for the target. */
+const INTERRUPT_TARGET_DOC = 'The name of an agent created under you, as reported by list_agents: a direct child such as "reviewer", or a deeper descendant such as "reviewer/checker".'
+
 /** Fixed render of a successful dispatch (`started subagent <id>`), the rename fallback. */
 const DISPATCH_RENDER_PREFIX = 'started subagent '
 
 const DISPATCH_REMINDER = [
   '<system-reminder>',
   '你刚派发了子智能体。子智能体完成时，系统会主动把完成通知送进本会话——通知与是否查询无关，不需要任何查询来触发。',
-  '避免用 list_agents 查看运行中状态，不要反复确认它是否还在跑。',
   '等待期间继续做独立工作；没有独立工作就结束本轮，收到通知后再继续。',
   '只有需要中止时才用 interrupt_agent。',
   '</system-reminder>',
@@ -148,6 +228,57 @@ function classify(exec, result) {
 }
 
 /**
+ * Register `interrupt_agent` in the layer this plugin is activated in (the
+ * global layer for a profile patch row) and hand the work to the subagent
+ * service, which owns residency and the ancestor-only authority check.
+ *
+ * Nothing here decides whether the target stops: `interrupt()` is accepted or
+ * rejected by the service, and errors (unknown name, unauthorized caller,
+ * unavailable root) surface as a failed tool call rather than a swallowed one.
+ *
+ * Argument validation comes from `defineTool` wrapping `execute`, and that is
+ * load-bearing: the service treats any name it cannot resolve in the tree as a
+ * literal Session id, so a missing `agent` must not reach `resolveName()`.
+ *
+ * @param ctx - the plugin context, carrying `tools` and `subagents`.
+ * @returns the registered definition, for assertions and availability checks.
+ */
+function registerInterruptTool(ctx) {
+  const definition = defineTool({
+    name: INTERRUPT_TOOL,
+    description: INTERRUPT_DESCRIPTION,
+    parameters: {
+      agent: {
+        type: 'string',
+        required: true,
+        description: INTERRUPT_TARGET_DOC,
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          accepted: { type: 'boolean', required: true },
+        },
+      },
+      render: (args) => [{ type: 'text', text: `interrupt requested for agent ${args.agent}` }],
+    },
+    async execute(args, exec) {
+      const caller = exec?.agent
+      if (caller === undefined) {
+        throw new Error(`${INTERRUPT_TOOL} requires a calling agent (exec.agent was undefined)`)
+      }
+      const targetId = await ctx.subagents.resolveName(caller, args.agent, exec.signal)
+      ctx.subagents.interrupt(targetId, { kind: 'ancestor', agent: caller })
+      return { accepted: true }
+    },
+  })
+  ctx.tools.register(definition)
+  return definition
+}
+
+/**
  * Register the listeners.
  *
  * De-duplication is per step and per action kind: a step that fans out five
@@ -160,6 +291,10 @@ function classify(exec, result) {
  * @param ctx - the plugin context.
  */
 export function apply(ctx) {
+  // The tool comes first: a failed registration must surface before any
+  // listener is wired, so a half-activated plugin is never mistaken for work.
+  registerInterruptTool(ctx)
+
   /** Action kinds already announced for an agent within its current step. */
   const latched = new WeakMap()
 

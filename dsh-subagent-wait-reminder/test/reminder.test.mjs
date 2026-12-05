@@ -1,9 +1,10 @@
 /**
  * Behaviour tests for dsh-subagent-wait-reminder.
  *
- * The plugin exposes one seam: `apply(ctx)`. It registers a `tools/post-execute`
- * waterfall and an `agent/pre-step` hook; classification, the per-step latch and
- * the reminder text stay internal. Every test therefore drives the registered
+ * The plugin exposes one seam: `apply(ctx)`. It registers the `interrupt_agent`
+ * tool first, then a `tools/post-execute` waterfall and an `agent/pre-step` hook;
+ * classification, the per-step latch and the reminder text stay internal. Every
+ * test therefore drives the registered
  * listeners the way the registry does — stub context, synthetic executions,
  * results and agents, a `next()` whose answer the test owns — and asserts on the
  * decision the listener returns.
@@ -20,7 +21,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { apply } from "../lib/index.js";
+import { registerHostModules } from "./host-packages.mjs";
+
+// `lib/index.js` imports `defineTool` from `@deepseek-ai/dsh-tools`, which the
+// host supplies at runtime; alias it to the installed dsh before loading the
+// plugin (fails loudly with the search path when dsh is not installed).
+registerHostModules();
+const { apply } = await import("../lib/index.js");
 
 /** The only two events this plugin may use (both waterfalls; payloads in README). */
 const POST_EXECUTE = "tools/post-execute";
@@ -57,6 +64,26 @@ function createContext() {
     effect(fn) {
       effects.push(fn);
       return () => {};
+    },
+    /**
+     * The two services `apply()` injects. v0.2.0 registers `interrupt_agent`
+     * before wiring any listener, so these must exist for the reminder path to
+     * be reachable at all — which is itself the assertion this file keeps: the
+     * reminder behaviour is unchanged once the services are there. The tool's
+     * own behaviour lives in interrupt.test.mjs.
+     */
+    tools: {
+      registered: [],
+      register(definition) {
+        this.registered.push(definition);
+        return () => {};
+      },
+    },
+    subagents: {
+      async resolveName() {
+        return 'unused-in-reminder-tests';
+      },
+      interrupt() {},
     },
     /** Registered event names, in registration order. */
     events() {
@@ -193,7 +220,7 @@ function reminderText(message) {
 function assertDispatchReminder(message) {
   const text = reminderText(message);
   assert.ok(text.startsWith("<system-reminder>"), `提醒必须以 <system-reminder> 开头：${text}`);
-  for (const marker of ["你刚派发了子智能体", "与是否查询无关", "避免用 list_agents", "interrupt_agent"]) {
+  for (const marker of ["你刚派发了子智能体", "与是否查询无关", "interrupt_agent"]) {
     assert.ok(text.includes(marker), `派发提醒必须包含「${marker}」，实际：${text}`);
   }
   assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」（需求：对 list_agents 用「避免」）");

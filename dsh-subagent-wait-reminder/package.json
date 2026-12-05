@@ -1,8 +1,8 @@
 {
   "name": "dsh-subagent-wait-reminder",
-  "version": "0.1.2",
+  "version": "0.2.2",
   "private": true,
-  "description": "Injects a system-reminder after subagent dispatch, status polling, or wait_agent calls: wait for the completion notice instead of polling or parking the turn.",
+  "description": "Registers the interrupt_agent tool that dsh turned off by default, and injects a system-reminder after subagent dispatch, status polling, or wait_agent calls: wait for the completion notice instead of polling or parking the turn.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -11,7 +11,18 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.5"
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    }
   },
   "dsh": {
     "manifestVersion": 1,
@@ -20,8 +31,8 @@
     }
   },
   "scripts": {
-    "check": "node --check lib/index.js && node --test test/reminder.test.mjs",
-    "test": "node --test test/reminder.test.mjs"
+    "check": "node --check lib/index.js && node --test --test-isolation=none test/reminder.test.mjs test/interrupt.test.mjs",
+    "test": "node --test --test-isolation=none test/reminder.test.mjs test/interrupt.test.mjs"
   },
   "files": [
     "lib/index.js",
