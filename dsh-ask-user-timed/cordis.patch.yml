@@ -1,0 +1,16 @@
+# dsh-ask-user-timed bundle for DeepSeek Harness.
+# 宿主级插件：给 ask_user_question 套一个有界期限，到点作废，不让 turn 无限挂住。
+# 不改 preset、不重新注册工具，只挂 tools/execute waterfall。
+- insert:
+    - id: ask-user-timed
+      name: 'dsh-ask-user-timed'
+      config:
+        # 期限（秒），默认 5 分钟。到期仍无人作答就中止这次等待，问题作废。
+        timeout: 300
+
+        # 可选：到期后给模型看的话术，整体替换内置文案。原样使用，不做任何替换。
+        # 内置文案（用户指定）：
+        #   用户没有回答这个问题。你要从工程角度重新思考，这个问题应该如何解决？
+        #   这个问题应该问吗？从工程角度，在不涉及需求变更和业务取舍的情况下，
+        #   它是否有唯一的最佳答案？如果是，你应该执行最佳做法，而不是进行走过场式的提问。
+        # 结构化字段不受影响（isError=true、error.info.code=ASK_TIMEOUT）。

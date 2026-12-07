@@ -1,0 +1,32 @@
+{
+  "name": "dsh-ask-user-timed",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Gives ask_user_question a bounded wait: when nobody answers in time, the wait is aborted, the question is withdrawn, and the model receives a configurable notice. Wraps the tools/execute waterfall, so no preset copy and no tool-schema copy.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "check": "node --check lib/index.js",
+    "test": "node --check lib/index.js && node --test --test-isolation=none test/timed.test.mjs"
+  },
+  "files": [
+    "lib/index.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "license": "MIT"
+}
