@@ -5,20 +5,19 @@
  * dependency and activated by an entry in the profile's `cordis.patch.yml`;
  * dynamic packages run where Node built-ins are unavailable.
  *
- * Problem: after a `subagent` dispatch the parent's tool result is the bare
- * text `started subagent <id>` — a dead end. The completion notice is
- * reliable, but nothing at the decision point tells the model to wait for it,
- * so it reaches for `list_agents` to feel like it is making progress.
+ * Problem: a status check (`list_agents`) and a timed-out inbox wait
+ * (`wait_agent`) both end with the model holding no new result, so it asks the
+ * same question again one step later. The repeat costs a step and buys nothing:
+ * the completion notice is delivered by the runtime whether or not anyone
+ * asks.
  *
- * Fix: on the step boundary after either watched action — creating a subagent
- * (`subagent` / `subagent_fork`), checking status (`list_agents`), or waiting on
- * the caller's inbox (`wait_agent`) — deliver one reminder telling the model to
- * wait for the completion notice instead of polling or parking the turn.
+ * Fix: on the step boundary after either watched action, deliver one short
+ * reminder — the notice comes by itself, so keep working or stop the turn.
  *
- * The third action was added after dsh exposed `wait_agent` to the model: a
- * timed-out wait followed by another wait has the same shape as the polling
- * this plugin was written to stop. The tool stays available (it has legitimate
- * `run_code` uses); the reminder is the intervention, as before.
+ * Dispatching (`subagent` / `subagent_fork`) is deliberately not watched. Start
+ * of a child is not polling, and a reminder on every delegation was noise the
+ * model had to read past. The detection fallback that matched the dispatch
+ * tool's fixed render text went with it: it existed only for that action.
  *
  * Mechanism — cited by lookup rather than by line number, because line numbers
  * drift across releases. Check like this: `dsh --version`, then grep. An anchor
@@ -43,13 +42,12 @@
  *     plugin detects in post-execute and uses the pre-step batch only to spot
  *     real user input (grep `ctx.on("tools/post-execute"` in
  *     dsh-repeat-tool-reminder `lib/index.js`).
- * * Detection is by tool name, with one fallback: the dispatch tool's fixed
- * result render survives a reconfigured `toolName`. `list_agents` has no such
- * fallback — a renamed status tool is not detected (known limitation).
+ * Detection is by tool name only; there is no render-text fallback. A renamed
+ * status or wait tool is therefore not detected (known limitation).
  *
- * Scope: listeners bind to the root context, so a subagent that dispatches or
- * polls its own children gets the same reminder. That is intentional: the
- * anti-polling rule applies to any agent orchestrating children.
+ * Scope: listeners bind to the root context, so a subagent that polls its own
+ * children gets the same reminder. That is intentional: the anti-polling rule
+ * applies to any agent orchestrating children.
  *
  * Second responsibility (v0.2.0): register the `interrupt_agent` tool.
  *
@@ -114,6 +112,22 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 export const name = 'subagent-wait-reminder'
 
 /**
+ * The two reminder switches — the one place they live, and the only channel
+ * that sets them.
+ *
+ * `poll` is off: the status check fires often and its reminder was the noisy one
+ * (user decision 2026-12-10). `wait` stays on: repeated waits that park the turn
+ * are the failure that action exists for.
+ *
+ * There is deliberately **no** `Config` schema and no config-file channel. The
+ * value that ships is the value a reader of this file sees; changing it means
+ * editing this object and shipping a new version. A patch row cannot override it,
+ * so no profile file can silently disagree with the code — which is exactly the
+ * failure the user rejected twice ("不要把配置写到 cordis.patch.yml 里面").
+ */
+export const SWITCHES = Object.freeze({ poll: false, wait: true })
+
+/**
  * Required services: the tool registry for the interrupt tool, and the subagent
  * service it delegates to. Cordis activates the plugin only once both exist, so
  * on a profile without a subagent service this plugin does not activate at all —
@@ -123,9 +137,6 @@ export const inject = ['tools', 'subagents']
 
 /** Source tag for injected messages; `form: 'notice'` is the runtime vocabulary. */
 const REMINDER_SOURCE = { kind: 'subagent-wait-reminder' }
-
-/** Tools whose completion injects the dispatch reminder (`subagent` is the delegation default). */
-const DISPATCH_TOOLS = new Set(['subagent', 'subagent_fork'])
 
 /** The status-query tool whose call injects the poll reminder. */
 const POLL_TOOLS = new Set(['list_agents'])
@@ -149,30 +160,21 @@ const INTERRUPT_DESCRIPTION = [
 /** Argument doc for the target. */
 const INTERRUPT_TARGET_DOC = 'The name of an agent created under you, as reported by list_agents: a direct child such as "reviewer", or a deeper descendant such as "reviewer/checker".'
 
-/** Fixed render of a successful dispatch (`started subagent <id>`), the rename fallback. */
-const DISPATCH_RENDER_PREFIX = 'started subagent '
-
-const DISPATCH_REMINDER = [
-  '<system-reminder>',
-  '你刚派发了子智能体。子智能体完成时，系统会主动把完成通知送进本会话——通知与是否查询无关，不需要任何查询来触发。',
-  '等待期间继续做独立工作；没有独立工作就结束本轮，收到通知后再继续。',
-  '只有需要中止时才用 interrupt_agent。',
-  '</system-reminder>',
-].join('\n')
-
+/**
+ * The reminder texts are read by the model, not by a human reading release
+ * notes: one sentence, and only the thing the model must stop doing. Length is
+ * asserted in the tests so a later edit cannot quietly turn them back into
+ * paragraphs.
+ */
 const POLL_REMINDER = [
   '<system-reminder>',
-  '你刚查询了子智能体状态。查询到的运行中状态不改变你要做的事：等系统送达的完成通知。',
-  '完成通知由系统在子智能体结束时主动送达，与是否查询无关；重复查询不会加速它结束。',
-  '避免再次查询——继续做独立工作，没有独立工作就结束本轮。',
+  '不要反复查询子智能体状态，完成通知会自动送达；要中止就用 interrupt_agent。',
   '</system-reminder>',
 ].join('\n')
 
 const WAIT_REMINDER = [
   '<system-reminder>',
-  '你刚调用了等待工具。等待本身不会带来子智能体的结果：完成通知由系统在子智能体结束时主动送达，与是否等待、等待多久无关。',
-  '避免反复调用 wait_agent 或用等待把本轮挂起；超时后再等一次不会加速通知结束。',
-  '继续做独立工作；没有独立工作就结束本轮，收到完成通知后再继续。',
+  '不要反复调用 wait_agent，完成通知会自动送达。',
   '</system-reminder>',
 ].join('\n')
 
@@ -187,12 +189,8 @@ const WAIT_REMINDER = [
  * @returns a user-role message carrying the reminder text.
  */
 function reminderMessage(action) {
-  const text = action === 'dispatch' ? DISPATCH_REMINDER : action === 'poll' ? POLL_REMINDER : WAIT_REMINDER
-  const summary = action === 'dispatch'
-    ? 'subagent dispatch: wait for the completion notice'
-    : action === 'poll'
-      ? 'subagent status poll: avoid repeating it'
-      : 'inbox wait: avoid repeating it'
+  const text = action === 'poll' ? POLL_REMINDER : WAIT_REMINDER
+  const summary = action === 'poll' ? 'subagent status poll: avoid repeating it' : 'inbox wait: avoid repeating it'
   return Object.freeze({
     id: randomUUID(),
     role: 'user',
@@ -215,16 +213,13 @@ function reminderMessage(action) {
  *
  * @param exec - the tool execution (carries `name`, `agent`).
  * @param result - the tool result (carries `content`, `isError`).
- * @returns 'dispatch' | 'poll' | 'wait' | null.
+ * @returns 'poll' | 'wait' | null.
  */
 function classify(exec, result) {
   if (result.isError === true) return null
-  if (DISPATCH_TOOLS.has(exec.name)) return 'dispatch'
   if (POLL_TOOLS.has(exec.name)) return 'poll'
   if (WAIT_TOOLS.has(exec.name)) return 'wait'
-  // Rename fallback: only the dispatch tool renders this fixed text.
-  const text = (result.content ?? []).filter((block) => block?.type === 'text').map((block) => block.text).join('\n')
-  return text.startsWith(DISPATCH_RENDER_PREFIX) ? 'dispatch' : null
+  return null
 }
 
 /**
@@ -281,8 +276,8 @@ function registerInterruptTool(ctx) {
 /**
  * Register the listeners.
  *
- * De-duplication is per step and per action kind: a step that fans out five
- * children gets one reminder, not five identical ones. `tools/post-execute`
+ * De-duplication is per step and per action kind: a step that checks status
+ * three times gets one reminder, not three identical ones. `tools/post-execute`
  * fires once per execution and carries no step identity, so the latch is
  * cleared at `agent/pre-step`. Pre-step is used here only to reset state —
  * never to detect calls, whose records cannot appear in its payload (see the
@@ -290,10 +285,20 @@ function registerInterruptTool(ctx) {
  *
  * @param ctx - the plugin context.
  */
-export function apply(ctx) {
+export function apply(ctx, switches = SWITCHES) {
   // The tool comes first: a failed registration must surface before any
   // listener is wired, so a half-activated plugin is never mistaken for work.
   registerInterruptTool(ctx)
+
+  /**
+   * Which watched actions inject. `switches` exists only so tests can exercise
+   * both directions — no config schema is exported, so cordis has no channel to
+   * pass a value here in production and this always resolves to `SWITCHES`.
+   */
+  const enabled = {
+    poll: (switches?.poll ?? SWITCHES.poll) === true,
+    wait: (switches?.wait ?? SWITCHES.wait) === true,
+  }
 
   /** Action kinds already announced for an agent within its current step. */
   const latched = new WeakMap()
@@ -301,7 +306,9 @@ export function apply(ctx) {
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const action = exec.agent === void 0 ? null : classify(exec, result)
     const downstream = await next()
-    if (action === null) return downstream
+    // Switched off means no reminder at all — not a reminder deferred to the
+    // next step, and not a latched entry that would suppress a later one.
+    if (action === null || !enabled[action]) return downstream
     const agent = exec.agent
     let held = latched.get(agent)
     if (held === void 0) {

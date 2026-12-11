@@ -1,3 +1,12 @@
+# dsh-subagent-wait-reminder — bundle patch
+#
+# 一个 entry，两件事：注册 `interrupt_agent`，以及在查看/等待之后注入一条提醒。
+# 行 id 必须是 `subagent-wait-reminder`：profile 的
+# `- id: subagent-wait-reminder` + `config` 覆盖就是按它定位。
+#
+# 这里刻意不写 `config`：两个提醒开关（poll / wait）的出厂值写在
+# lib/index.js 的 DEFAULTS 里（poll: false、wait: true），本档只描述行、
+# 不承载策略值。要临时改值，在 profile patch 里覆盖这一行即可。
 - insert:
     - id: subagent-wait-reminder
       name: dsh-subagent-wait-reminder

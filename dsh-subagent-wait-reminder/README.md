@@ -1,21 +1,23 @@
 # dsh-subagent-wait-reminder
 
-状态：**线上运行 0.1.2**（2026-11-30 实测；其可执行代码与被三轮静态评审 FAIL→PASS→PASS 通过的 0.1.0 同源，仅多出 `wait_agent` 一类提醒，「三类场景」指的是派发/扇出类，见下面生产验证记录的边界说明，见“生产验证记录”）；**源码 0.2.0 已实现并过了独立静态评审（READY / 0 阻塞）**；打没打包、装没装一律现查，本文不记这类状态：`Get-ChildItem dist\`、`dsh plugin --profile web why dsh-subagent-wait-reminder`。0.2.0 新增 `interrupt_agent` 注册，另立评审轮，其运行时前提 **P2（本插件自己的宿主装载）与 P3（一次真实中断）尚未验证**；原 P1（global 层注册能否到达 preset agent）已在源码与本机活证据层面核实，见「中断工具」节。规划与判据见 [PLAN-v0.2.0.md](PLAN-v0.2.0.md)。线上到底装的是哪版，用 `dsh plugin --profile web why dsh-subagent-wait-reminder` 现查，别信本文这行字。
+状态一律现查，本文不记版本快照：打包物看 `Get-ChildItem dist\`；装没装、装的哪版看 `dsh plugin --profile web why dsh-subagent-wait-reminder`。0.2.0 起本插件还注册 `interrupt_agent`（官方在自带组合里关掉了这个工具），机制与限制见「中断工具」节；规划与判据见 [PLAN-v0.2.0.md](PLAN-v0.2.0.md)。
 
 > 注：`REVIEW-*.md` 是开发期评审档案，**不在 `files` 白名单内、不随包发布**——本文件中的评审报告链接只在源码目录有效，安装副本内是死链，属预期。
 
 ## 作用
 
-在两种动作之后的下一个 step 边界，向该 agent 注入一条 system-reminder：
+在两种动作之后的下一个 step 边界，向该 agent 注入一条 system-reminder。两处各有一个开关，关掉即不注入：
 
-1. **创建子智能体**（`subagent` / `subagent_fork` 调用后）：
-   > 子智能体完成时，系统会主动把完成通知送进本会话——通知与是否查询无关，不需要任何查询来触发。避免用 `list_agents` 查看运行中状态，不要反复确认它是否还在跑。等待期间继续做独立工作；没有独立工作就结束本轮，收到通知后再继续。只有需要中止时才用 `interrupt_agent`。
-2. **查看子智能体状态**（`list_agents` 调用后）：
-   > 查询到的运行中状态不改变你要做的事：等系统送达的完成通知。完成通知由系统在子智能体结束时主动送达，与是否查询无关；重复查询不会加速它结束。避免再次查询——继续做独立工作，没有独立工作就结束本轮。
-3. **调用等待工具**（`wait_agent` 调用后，0.1.2 新增）：
-   > 等待本身不会带来子智能体的结果：完成通知由系统在子智能体结束时主动送达，与是否等待、等待多久无关。避免反复调用 `wait_agent` 或用等待把本轮挂起；超时后再等一次不会加速通知结束。继续做独立工作；没有独立工作就结束本轮，收到完成通知后再继续。
+1. **查看子智能体状态**（`list_agents` 调用后）
+   > 不要反复查询子智能体状态，完成通知会自动送达；要中止就用 interrupt_agent。
+2. **调用等待工具**（`wait_agent` 调用后）
+   > 不要反复调用 wait_agent，完成通知会自动送达。
 
-措辞约束（需求）：必须明确“通知与是否查询无关”，不得写成可能被理解为“查询触发通知”的句子；对 `list_agents` 用“避免”而非“禁止”。
+**开关**（`lib/index.js` 的 `SWITCHES`）：`poll`（查看）= **false**、`wait`（等待）= **true**。**只在代码里**——插件不导出 `Config`，`apply()` 没有配置通道，包内 `cordis.patch.yml` 只描述行，profile patch 覆盖不了。改开关 = 改 `SWITCHES` 并发新版本；这是需求方的硬要求（不让任何配置文件参与）。
+
+**派发子智能体（`subagent` / `subagent_fork`）不注入**：派发不是轮询，每次委派都塞一条提醒只是模型要多读一段噪音。判据是「本插件只为解决模型反复轮询」（2026-12-10 用户裁决）；0.2.2 及更早版本在派发后也注入，那种行为连同它的检测兜底（匹配 `started subagent ` 渲染文本）已在 0.2.3 一并删除。
+
+措辞约束（需求）：**一句话**，只说要停的那件事——不写「结束本轮」这类多余指引（2026-12-10 用户裁定「多此一举 / 婆婆妈妈」）；不得写成可能被理解为「查询触发通知」的句子；不用「禁止」类硬词；**每条提醒 ≤120 字符**，该上限由 `test/reminder.test.mjs` 的 `MAX_REMINDER_LENGTH` 断言守护。
 
 ## 机制（出处一律写查法，不写行号）
 
@@ -31,14 +33,14 @@
 | 循环在 step 边界接收这些 context，因而进入下一次模型请求 | `dsh-agent-loop/lib/index.js` grep `inbox.splice("next-step"` |
 | 官方同类插件同一用法：检测在 post-execute，pre-step 只用于识别真实用户输入 | `dsh-repeat-tool-reminder/lib/index.js` grep `ctx.on("tools/post-execute"` 与 `ctx.on("agent/pre-step"` |
 
-**这三条覆盖的都是「派发 / 扇出」类提醒**（0.1.0 时代记录）。`wait_agent` 一类查询提醒（0.1.2 加入）**至今没有真机观察记录**，判据与派发场景相同：查完状态后下一次请求应出现一条 `<system-reminder>`，且重复查询不重复注入。线上装的是哪个版本、装没装上新代码，一律现查，别从本表推断。
+**这批真机记录都是「派发 / 扇出」类提醒**（0.1.0 时代）——那一类在 0.2.3 已删除，所以本表不再描述当前行为，只作历史证据。**`wait_agent` 一类没有任何真机观察记录**：判据是查完状态或等待之后，下一次请求应出现一条两句话的 `<system-reminder>`，且同一步内重复调用不重复注入。线上装的是哪个版本、装没装上新代码一律现查，别从本表推断。
 
 **为什么不是 `agent/pre-step` 检测**：该事件载荷是 `messages: UserMessage[]`（api-catalog grep `'agent/pre-step'` 取 signature），实参取自 `inbox.claim()` 的入站批次（`dsh-agent-loop/lib/index.js` grep `inbox.claim(`）。`tool-call` 块属于 `AssistantMessage`，工具结果属于 `role: 'tool'`，两者都不可能出现于该数组。
 ## 中断工具 `interrupt_agent`（0.2.0 新增）
 
 本插件的第二项职责：把 `interrupt_agent` 这个模型可见工具注册回来。
 
-**为什么需要**：dsh 自 v0.2.2-rc.1 起在自带组合里把它关掉了——`dsh-base` 的 Host 行与 Web 的 `standard` / `ptc` / `cordis` preset 都写了 `config.interrupt: false`（官方提交 `6cc45f22bd`，配套升级指南 `docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/`；官方未给理由）。插件自身默认值仍是 `true`，但对 web profile 已经不生效。上面派发提醒的文案里那句「只有需要中止时才用 `interrupt_agent`」从此指向一个模型没有的工具。
+**为什么需要**：dsh 自 v0.2.2-rc.1 起在自带组合里把它关掉了——`dsh-base` 的 Host 行与 Web 的 `standard` / `ptc` / `cordis` preset 都写了 `config.interrupt: false`（官方提交 `6cc45f22bd`，配套升级指南 `docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/`；官方未给理由）。插件自身默认值仍是 `true`，但对 web profile 已经不生效。指向这个工具的指针现在挂在**查看提醒**里（0.2.4 起），随 `poll` 开关一起开关；`poll` 关掉时，模型只能从工具清单里这条 description 发现它。
 
 **为什么不走官方给的路**：升级指南对 web/desktop 只给一条——按 Loader 行 id 覆盖 `preset-standard`，而 patch 对 `config` 是整体替换，要把整份 `plugins` 清单重述一遍。注册表 README 自己写明「用户覆盖替换完整子插件列表，不自动合并内置列表的未来更新」。为一个工具换一份与官方脱钩的清单，维护代价不成比例，本仓库决策 0009 也持同一结论。
 
@@ -105,7 +107,7 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
 ## 已知限制（显式取舍，不是疏漏）
 
 - **子 agent 自身也会收到提醒**：监听器绑根 context，任何编排子智能体的角色（含子 agent 派自己的子 agent）都会命中。这是有意的——反轮询规则对所有编排者成立。
-- **改名场景的覆盖范围**：`list_agents` 的名字在源码里硬编码、无可配置项（在 `dsh-tool-subagent-control/lib/index.js` grep `list_agents`：工具名来自模块内常量，无配置项），当前运行时不存在改名路径，因此没有兜底；派发工具改名有兜底（匹配其固定返回文本 `started subagent `，全运行时唯一）。真正未被覆盖的同类风险是按 per-agent 变体注册工具（查法：`dsh-tools/lib/index.js` grep `for a per-agent variant`，那条重名报错就是在建议按 agent 变体注册）导致名字不同——届时需同步更新 `DISPATCH_TOOLS` / `POLL_TOOLS`。
+- **改名场景的覆盖范围（0.2.3 起没有任何兜底）**：`list_agents` 与 `wait_agent` 的名字在源码里硬编码、无可配置项（在 `dsh-tool-subagent-control/lib/index.js` grep `list_agents`：工具名来自模块内常量，无配置项），当前运行时不存在改名路径，因此检测只按工具名、不做文本兜底。0.2.3 之前派发那一类曾按固定返回文本 `started subagent ` 兜底，那套写法随派发类一起删除了。真正未被覆盖的同类风险是按 per-agent 变体注册工具（查法：`dsh-tools/lib/index.js` grep `for a per-agent variant`，那条重名报错就是在建议按 agent 变体注册）导致名字不同——届时需同步更新 `POLL_TOOLS` / `WAIT_TOOLS`。
 - **失败或被拒绝的调用不注入**：`result.isError === true` 直接跳过——此时没有子智能体在跑，提醒会误导。
 - **`inject` 是硬依赖（0.2.0）**：cordis 只在 `tools` 与 `subagents` 都存在时才激活本插件，因此**没有 subagent 服务的 profile 上整个插件不激活**，连提醒也没有。web / headless 等 profile 都带该服务（`dsh-subagent` 属 `dsh-base`）。若将来要在无该服务的 profile 复用本包，得把提醒与工具拆成两行 `insert`——本版不做。补充：这不是"永久失效"，cordis 的 fiber 在依赖不齐时置 INACTIVE、依赖出现后自动 `_reload()`，服务被撤下则整体卸载（`@deepseek-ai/cordis` 的 `_refresh()` / `_setEpoch()`）。
 - **官方若在 Host 层同名重开这个工具，会撞一次同层重名，谁失效取决于注册次序（0.2.0）**：同一层重名是**抛错**而不是覆盖（查法：`dsh-tools/lib/index.js` grep `already registered`），后注册的那一支 fiber 报错并被隔离——不波及整个 profile，但**不会自动复活**（cordis 的 `_setEpoch()` 见 `_error` 直接返回，需显式 `update()`）。两支都可能中招：本插件在后 → 本插件整体失效、**提醒一起消失**；官方 `tool-subagent-control` 在后 → 消失的是 `send_message` / `list_agents` / `wait_agent` 连同 required 的 `subagent:identity` 提示段，**爆炸半径远大于本插件失效**。哪一支在后由根组合里的行序决定，本机**未实测**（不启动宿主无法确定）。两支点法相同：启动日志有 `logger.error`。真撞上时官方重开就是与本插件互斥的变更，摘掉本插件的注册要**改代码发新版**，没有配置开关。
@@ -114,16 +116,16 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
 
 ## 覆盖边界（本插件不管什么）
 
-- **后台任务轮询不在覆盖范围**：`pwsh run_in_background` / `job_output` 的忙碌轮询是另一条循环，本插件只看子智能体的派发与状态查询。后台 job 的防轮询目前只靠系统提示层（`dsh-tool-jobs` 的工具描述），与子智能体改造前同样的弱点——若实践中观察到 job 轮询成瘾，照本插件的模式（post-execute + additionalContexts）扩展 `POLL_TOOLS` 即可。
+- **后台任务轮询不在覆盖范围**：`pwsh run_in_background` / `job_output` 的忙碌轮询是另一条循环，本插件只看子智能体的状态查询与等待。后台 job 的防轮询目前只靠系统提示层（`dsh-tool-jobs` 的工具描述），与子智能体改造前同样的弱点——若实践中观察到 job 轮询成瘾，照本插件的模式（post-execute + additionalContexts）扩展 `POLL_TOOLS` 即可。
 - **`send_message` 转向运行中的子智能体不触发提醒**：这是运行期合法交互（DSH 设计如此），不是轮询。
-- **`interrupt_agent` 不触发提醒**：中止是合法动作，提醒文案里也明确指向它。
+- **`interrupt_agent` 不触发提醒**：中止是合法动作。0.2.4 起指向它的那句话在查看提醒里，受 `poll` 开关控制。
 
 ## 验证状态
 
-- **行为测试**：`pnpm check` → **45 例全绿**（提醒 32 + 中断 13）。提醒侧实现是 [test/reminder.test.mjs](test/reminder.test.mjs)，只用 `node:test` + `node:assert`，**零第三方依赖**。测试不启动 dsh：用桩 context 收集 `ctx.on` 注册的监听器，再按运行时的方式直接调用 `(exec, result, next)` / `(payload, next)`，对返回的决策断言。（用例数演进：0.1.1 首建 25 → 0.1.2 加 wait 类 32 → 0.2.0 加中断 13。）
+- **行为测试**：`pnpm check` → **42 例全绿**（提醒 29 + 中断 13）。提醒侧实现是 [test/reminder.test.mjs](test/reminder.test.mjs)，只用 `node:test` + `node:assert`，**零第三方依赖**。测试不启动 dsh：用桩 context 收集 `ctx.on` 注册的监听器，再按运行时的方式直接调用 `(exec, result, next)` / `(payload, next)`，对返回的决策断言。（用例数演进：0.1.1 首建 25 → 0.1.2 加 wait 类 32 → 0.2.0 加中断 13 → 0.2.3 删派发类与兜底 8 例、加「派发不注入」2 例，提醒侧 24 → 0.2.4 加开关 5 例，提醒侧 29。）
 - `pnpm check` = `node --check lib/index.js` + 两个测试文件，**一条命令跑完**；`pnpm test` 只跑测试。两个脚本都在 `package.json` 里、Windows 下可直接执行（显式文件路径，不依赖 shell 展开 glob；测试带 `--test-isolation=none` 的原因见下面中断工具那条）。两个套件都会向本机 dsh 安装取真 `defineTool`，**本机没装 dsh 就跑不起来**，失败信息里带补救办法。
-- 覆盖的机制（每个用例对应一条）：工具分类（`subagent` / `subagent_fork` / `list_agents`）；派发工具改名后用固定返回文本 `started subagent ` 兜底；只扫描 text 块、且前缀必须在开头；`result.isError === true` 时三种动作都不注入；无关工具原样返回下游决策、不克隆；`exec.agent` 缺失时不注入也不抛错；step 内去重（同一步扇出 3 次只 1 条、两种派发名共用闩、按 agent 分开、dispatch 与 poll 互不影响）；`agent/pre-step` 清闩后新 step 重新注入、且只清自己那个 agent；注入消息形状（user 角色、`source.kind`/`form: 'notice'`/`summary`、id 唯一）；下游 `additionalContexts` 保留在提醒之后且下游决策不被修改；accept / block 两种变体都保持原样；`next()` 对每次调用恰好执行一次。
-- **测试自身的有效性（变异验证）**：提醒侧改坏五处机制后重跑，对应用例全部变红；还原后 `lib/index.js` 与改前**逐字节一致**（0.1.1 时点：7268 B，SHA256 前 16 位 `878A22AB18B45554`）。中断侧 7 处见上面那条与 HANDOFF §6：
+- 覆盖的机制（每个用例对应一条）：工具分类（`list_agents` → poll、`wait_agent` → wait、其余不动）；**派发（`subagent` / `subagent_fork`）与 `started subagent ` 渲染文本都不注入**；**两个开关各自独立生效**（`poll: false` 只压查看、`wait: false` 只压等待、两个都关就完全不注入且瀑布照走、缺省的 key 视为开）；`result.isError === true` 时两类动作都不注入；无关工具原样返回下游决策、不克隆；`exec.agent` 缺失时不注入也不抛错；step 内去重（同一步重复 poll 只 1 条、重复 wait 只 1 条、两类闩互不影响、按 agent 分开）；`agent/pre-step` 清闩后新 step 重新注入、且只清自己那个 agent；注入消息形状（user 角色、`source.kind`/`form: 'notice'`/`summary`、id 唯一）；**每条提醒 ≤120 字符**；下游 `additionalContexts` 保留在提醒之后且下游决策不被修改；accept / block 两种变体都保持原样；`next()` 对每次调用恰好执行一次。
+- **测试自身的有效性（变异验证）**：提醒侧改坏五处机制后重跑，对应用例全部变红；还原后 `lib/index.js` 与改前**逐字节一致**（0.1.1 时点：7268 B，SHA256 前 16 位 `878A22AB18B45554`）。中断侧 7 处见上面那条与 HANDOFF §6。**下表是 0.2.0 时点的记录**，其中与派发相关的机制和用例已在 0.2.3 删除——表保留作历史，不是当前测试清单：
 
   | 改坏的机制 | 变红的用例 |
   |---|---|
@@ -133,7 +135,7 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
   | 去掉 `agent/pre-step` 清闩 | 1 个（跨步重新注入） |
   | 去掉 `exec.agent` 守卫 | 2 个（报 `TypeError: Invalid value used as weak map key`，证明该守卫是承重的） |
 
-- **中断工具测试（0.2.0 新增）**：[test/interrupt.test.mjs](test/interrupt.test.mjs) 13 个用例，与提醒套件（32 例）合跑 **45 个全绿**。覆盖：`inject` 与插件 id 不变；definition 键集与投影形状（含 `parameters.required` 必须是 `["agent"]`、结果 schema 的 `required: ["accepted"]`）；注册失败必须原样抛出且不留监听器（半个插件比没有插件更糟）；注册成功后两个提醒监听器照旧；一次调用的两次服务调用与 authority 形状；`render` 文案；缺参 / 非字符串 / 参数不是对象 / 无 `exec.agent` 全部拒绝且**不触碰服务**；服务侧失败原样冒泡；空串目标名按原样透传（记录等价行为，不是私规）。
+- **中断工具测试（0.2.0 新增）**：[test/interrupt.test.mjs](test/interrupt.test.mjs) 13 个用例，与提醒套件（29 例）合跑 **42 个全绿**。覆盖：`inject` 与插件 id 不变；definition 键集与投影形状（含 `parameters.required` 必须是 `["agent"]`、结果 schema 的 `required: ["accepted"]`）；注册失败必须原样抛出且不留监听器（半个插件比没有插件更糟）；注册成功后两个提醒监听器照旧；一次调用的两次服务调用与 authority 形状；`render` 文案；缺参 / 非字符串 / 参数不是对象 / 无 `exec.agent` 全部拒绝且**不触碰服务**；服务侧失败原样冒泡；空串目标名按原样透传（记录等价行为，不是私规）。
   这两个套件都通过 [test/host-packages.mjs](test/host-packages.mjs) 取已安装 dsh 的真 `defineTool`，并在首行打印它选中的安装（版本 + 路径），因此**跑测试要求本机装有 dsh**；找不到会失败并打印查找路径与 `DSH_HOST_DIR` 用法，不会静默跳过。**注意测试用的那份路径未必是正在运行的那份**：先 `Get-Item <路径> -Force | Select-Object LinkType,Target` 分清是真两份安装还是同一份的符号链接别名——本机 `D:\Program\nvm-available-nodejs` 就是 `D:\Program\nvm\v24.18.1` 的 SymbolicLink，看起来像两份。判据：看测试首行打印的路径与版本，再解析符号链接比较真实目录；只有真实目录不同才需要比对内容。有意不学 `dsh-read-img` 把它拆成单独的 `test:plugin` 档：那是新功能的核心用例，隔离掉就等于日常不测。
   两个 npm 脚本都带 `--test-isolation=none`：Windows 沙箱下 `node --test` 默认要为每个测试文件 spawn 子进程，实测 `spawn EPERM`；同进程跑法结果一致。
 - **未覆盖（0.2.0，如实列出）**：本插件自己在宿主里的装载（那条 `@deepseek-ai/dsh-tools` import 的解析、插件激活态）与真实 `subagents` 服务是否接受这次 ancestor 中断，即 PLAN-v0.2.0.md 的 P2、P3，判据写在规划里，装到线上后开新会话核。可见性（原 P1）不再列为未验证：`view()` 的实现与本机 `read_img` 的活证据都已核实，见「中断工具」节的两行表。
@@ -156,7 +158,7 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
 | 2026-11-03 | 单次派发（重启后冷载） | 同上，且验证 bundle 从 `dsh.profile.bundles` 持久装载 | 全部符合；安装副本哈希与评审版本一致（`878A22AB18B45554`） |
 | 2026-11-03 | 同一步扇出 3 个子 agent | 仅注入 **1 条**提醒（step 闩）；3 条结果与 3 条结束通告全部到达 | 全部符合（A/B/C 标记齐全） |
 
-判定“插件在工作”的直接证据：派发工具结果之后，会话里紧跟着一条 user 角色的 `<system-reminder>`（内容即上文“作用”一节的引文）。
+判定「插件在工作」的直接证据：一次 `list_agents` / `wait_agent` 结果之后，会话里紧跟着一条 user 角色的 `<system-reminder>`（内容即上文「作用」一节的引文）；同一步内重复调用不出现第二条。
 
 ## 评审历史
 
@@ -177,7 +179,7 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
 
 ```powershell
 # 站在本插件目录里（仓库 clone 在哪都行，各机器不必一致）
-pnpm check      # 语法检查 + 45 个行为测试（提醒 32 + 中断 13），任一失败即 exit 1
+pnpm check      # 语法检查 + 42 个行为测试（提醒 29 + 中断 13），任一失败即 exit 1
 pnpm pack --pack-destination dist
 tar -tzf dist\dsh-subagent-wait-reminder-<版本>.tgz   # 条目带 package/ 前缀；必须含 package/lib/index.js、package/cordis.patch.yml
 ```
@@ -203,7 +205,7 @@ dsh plugin --profile web why dsh-subagent-wait-reminder
 dsh --profile web --dump-config    # 应有本包 patch 插入的 entry
 ```
 
-功能验证：派发一个子智能体 → 派发结果后应紧跟一条 user 角色 `<system-reminder>`；子智能体结束后完成通知自动到达；全程零 `list_agents`（见「生产验证记录」）。
+功能验证：调用一次 `list_agents`（或 `wait_agent`）→ 工具结果后应紧跟一条 user 角色 `<system-reminder>`；同一步内再调一次不应出现第二条（step 闩）。**派发 `subagent` 后不应出现提醒**——0.2.3 起这是刻意行为，不是故障。
 
 ### 回滚 / 卸载
 
@@ -222,7 +224,7 @@ dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 
 - **2026-11-02**：0.1.0 首装（旧路径 `default-workspace\dsh-subagent-wait-reminder`）。`pnpm pack` 产物 8471 字节、四文件齐全；`dsh plugin add` 含 lockfile 供应链校验（170 entries）与一次 pnpm 垃圾清理（`+1 -32`，-32 为 extraneous 包）；装后 `LinkType` 为空、`why` 有记录、`dsh.profile.bundles` 末尾自动追加本包。
 - **2026-11-03**：随单仓库迁移移至 `dsh-plugins\dsh-subagent-wait-reminder`，profile 从新路径重新登记（相同字节重装：`LinkType` 为空、安装副本 `lib\index.js` 哈希 `878A22AB18B45554` 与源码一致、`why` 有记录、无 `skipping profile bundle` 警告）。
 
-## 故障排查：如果派发后没看到提醒
+## 故障排查：如果查询/等待后没看到提醒
 
 1. 确认装载：`dsh --profile web --dump-config` 输出里应有本包 patch 插入的 entry；`dsh plugin --profile web why dsh-subagent-wait-reminder` 应有记录。
 2. 确认启动日志无 `skipping profile bundle "dsh-subagent-wait-reminder"`（patch 缺失/格式错/版本不兼容都会走这条）。
@@ -230,10 +232,14 @@ dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 
 4. 确认安装形态：`(Get-Item <安装副本目录> -Force).LinkType` 为空——若是 Junction/SymbolicLink，说明被目录/link 安装污染，按仓库根 [INSTALL.md](../INSTALL.md) 第 5 节处理。
 5. 都正常仍无提醒 → 升级 dsh 后可能命中版本耦合点（README“机制”表写的是 grep 查法，不写行号；行号随版本漂移，所以只给锚点），按新版本重新核对事件契约。
 
-回滚：`dsh plugin --profile web remove dsh-subagent-wait-reminder`。回装旧版可用本机 `dist\` 里的历史 tgz（2026-12-04 现查有 0.1.0 / 0.1.1 / 0.1.2 三个）；**装回旧版也必须走 `dsh plugin add`**，不要手工改 profile 的依赖与 bundles 记录（卸载与回装的铁律见仓库根 [INSTALL.md](../INSTALL.md)）。
+回滚：`dsh plugin --profile web remove dsh-subagent-wait-reminder`。回装旧版用本机 `dist\` 里的历史 tgz（有哪些现查 `Get-ChildItem dist\`，本文不记清单）；**装回旧版也必须走 `dsh plugin add`**，不要手工改 profile 的依赖与 bundles 记录（卸载与回装的铁律见仓库根 [INSTALL.md](../INSTALL.md)）。
 
 ## 版本
 
+- 0.2.6 — **彻底去掉配置通道**。删除 `Config` 导出与 `@deepseek-ai/schemastery` 依赖（peer / dev 一并去掉），`apply()` 的第二个参数降级为测试接缝（生产路径上 cordis 没有 schema 可校验，也就传不进值）。开关值只剩 `SWITCHES`（`poll: false`, `wait: true`），改值必须改代码发版，任何 patch 或配置文件都无法覆盖。行为不变，用例仍 42。
+- 0.2.5 — **开关值从 bundle patch 移进代码**。`DEFAULTS`（`poll: false`, `wait: true`）成为唯一事实源：`Config` 的默认值由它派生，`apply(ctx, config)` 缺 key 时也回落到它，`cordis.patch.yml` 恢复成纯行描述（不再带 `config`）。行为不变——`poll` 关、`wait` 开。用例仍 42。
+- 0.2.4 — **加两个开关 + 文案压成一句话**。`Config` 新增 `poll` / `wait` 两个布尔（默认 `true`），`apply(ctx, config)` 按开关决定注不注入；随包 `cordis.patch.yml` 把 `poll` 置 `false`（用户要求先关掉 `list_agents` 那条），`wait` 保持 `true`。文案压成一句：查看 = `不要反复查询子智能体状态，完成通知会自动送达；要中止就用 interrupt_agent。`，等待 = `不要反复调用 wait_agent，完成通知会自动送达。`；删掉「有独立工作就继续做；没有就结束本轮」（用户裁定多此一举）。指向 `interrupt_agent` 的那句从派发提醒移进查看提醒。用例 37 → 42（新增 5 例开关行为）。
+- 0.2.3 — **提醒文案去啰嗦 + 派发不再注入**。文案从三句压到两句（每句只留一个事实或一条指令，≤120 字符，见「措辞约束」）：原先把同一件事（通知会自动送达、与是否查询/等待无关）说了两遍，还多一句「收到通知后再继续」。**范围收窄**：`classify()` 只认 `list_agents` 与 `wait_agent`，`DISPATCH_TOOLS`、`DISPATCH_REMINDER` 与匹配 `started subagent ` 的渲染文本兜底一并删除——判据是「本插件只为解决反复轮询」（用户 2026-12-10 裁决），`wait_agent` 按同一裁决保留。用例 45 → 37（提醒 32 → 24：删派发与兜底 8 例，新增「派发不注入」2 例）。
 - 0.2.2 — 按官方 `publish.md` 的口径（与宿主共享实例的 dsh 包要同时声明 `peerDependencies` 与 `devDependencies`）补上 devDependencies 副本。实测效果：profile 的 `pnpm peers check` 里**本包的 missing peer 条目消失**（输出中包名 0 命中，残留条目都归因其他第三方包）。profile 侧不会因此多出第二份 `dsh-tools`：依赖包的 devDependencies 不参与安装，实测 `profiles\web\node_modules\@deepseek-ai\` 仍只有 `cosmokit`、`schemastery`。代价是作者侧 `pnpm install` 需要能访问 registry，写在 HANDOFF。
 - 0.2.1 — 删掉派发提醒里的「避免用 list_agents 查看运行中状态，不要反复确认它是否还在跑。」：list_agents 是取子 agent 名字与路径的唯一来源，宿主给模型的说明又要求用它找协作者，这句与之正面冲突；防轮询的行为约束由查询提醒那段承担。**已装入 web profile 并实测生效**（旧会话也立刻用上了新 fiber，无需重启）。
 - 0.2.0 — **新增模型可见工具 `interrupt_agent`**（动机、官方口径与被否决的替代方案见「中断工具」一节）。代码侧：`lib/index.js` 加 `inject = ['tools','subagents']` 与工具注册（用宿主的 `defineTool`，注册排在挂监听器**之前**，失败即抛）；`package.json` 加 optional peer `@deepseek-ai/dsh-tools`，`engines.dsh` 由 `>=0.2.1-rc.5` 收紧为 `>=0.2.2-rc.5`（唯一实测环境）。测试侧：新增 [test/interrupt.test.mjs](test/interrupt.test.mjs)（13 例）与取宿主模块的 [test/host-packages.mjs](test/host-packages.mjs)、[test/host-loader.mjs](test/host-loader.mjs)，提醒套件的桩 context 补上两个注入服务，合计 45 例全绿（提醒 32 + 中断 13）；两个 npm 脚本加 `--test-isolation=none`（沙箱 spawn 边界，见「验证状态」）。`test/`、`scripts/`、`PLAN-*.md` 都不在 `files` 白名单，不进包。本条撰写时未安装（是否已装现查 `dsh plugin --profile web why dsh-subagent-wait-reminder`）：P2 的解析前提已走查并可用脚本复核（见「宿主包怎么解析：装载前提」），**插件 fiber 的实际激活与 P3（真实中断）仍未运行验证**，验收判据见 [PLAN-v0.2.0.md](PLAN-v0.2.0.md)；可见性 P1 已在源码与本机活证据层面核实。
@@ -242,7 +248,7 @@ dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 
 
 ### 运行副本与源码的同步状态
 
-本次开发收尾时在源码目录更新了 README（补生产验证记录等），**安装副本里的 README 仍是打包时的旧版**——按隔离原则这无害（文档不影响行为），但两份 README 已有差异。**0.2.0 改了 `lib/index.js` 且尚未安装**，因此两边不一致是预期状态，不是同步事故；装上去之后再跑下面的对照，两行哈希才应该相同。0.1.x 时代两边逐字节一致（`878A22AB18B45554`），那条基线只适用于比对 0.1.x 的旧副本。
+安装副本里的 README 是打包那一刻的快照——文档不影响行为，两份有差异属正常，不是同步事故。可执行代码是否一致用下面的脚本对照，两行哈希相同即一致；装上去之后就该相同。装没装、装的是哪版一律现查 `dsh plugin --profile web why dsh-subagent-wait-reminder`，别拿本文任何一句当现状。
 
 对照安装副本与源码是否一致（两行哈希相同 = 可执行代码一致）：
 

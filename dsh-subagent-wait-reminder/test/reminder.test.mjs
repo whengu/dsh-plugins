@@ -10,7 +10,7 @@
  * decision the listener returns.
  *
  * What this proves: the plugin's own logic (wiring, classification, the isError
- * skip, the rename fallback, the per-step latch, and the shape of what it
+ * skip, "dispatch is not watched", the per-step latch, and the shape of what it
  * injects). What it does NOT prove: that the live runtime delivers these events
  * with these payloads, or that the session log accepts this message shape. That
  * contract is documented in README「机制」 and was checked in a real session; it
@@ -151,9 +151,20 @@ function failed(text, extra = {}) {
  * Each test mounts its own instance: the latch is created per `apply` call, so
  * no state can leak between tests.
  */
-function mount() {
+/**
+ * Fixture default: both actions switched on. Most cases are about the reminder
+ * behaviour itself, so they opt in explicitly instead of depending on the
+ * shipped values; the shipped values are asserted on their own further down.
+ */
+const BOTH_ON = { poll: true, wait: true };
+
+/** Sentinel for "call `apply(ctx)` with no second argument" — the shipped switches. */
+const SHIPPED = Symbol("shipped-switches");
+
+function mount(switches = BOTH_ON) {
   const ctx = createContext();
-  apply(ctx);
+  if (switches === SHIPPED) apply(ctx);
+  else apply(ctx, switches);
   const postExecute = ctx.listenerOf(POST_EXECUTE);
   const preStep = ctx.listenerOf(PRE_STEP);
   let step = 0;
@@ -216,26 +227,31 @@ function reminderText(message) {
   return blocks.map((block) => block.text).join("\n");
 }
 
-/** Wording constraints from the requirement, asserted rather than assumed. */
-function assertDispatchReminder(message) {
-  const text = reminderText(message);
-  assert.ok(text.startsWith("<system-reminder>"), `提醒必须以 <system-reminder> 开头：${text}`);
-  for (const marker of ["你刚派发了子智能体", "与是否查询无关", "interrupt_agent"]) {
-    assert.ok(text.includes(marker), `派发提醒必须包含「${marker}」，实际：${text}`);
-  }
-  assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」（需求：对 list_agents 用「避免」）");
-  assert.equal(message.source.kind, "subagent-wait-reminder");
-  assert.equal(message.source.form, "notice");
-  assert.match(message.source.summary, /dispatch/);
+/**
+ * Wording constraints from the requirement, asserted rather than assumed.
+ *
+ * The reminders are read by the model, so the ceiling is part of the
+ * requirement: a paragraph of the same advice costs attention on every call.
+ * 120 characters still leaves room for one fact plus one instruction and stays
+ * well under the old three-sentence versions (~150–175).
+ */
+const MAX_REMINDER_LENGTH = 120;
+
+function assertShortReminder(text, label) {
+  assert.ok(
+    text.length <= MAX_REMINDER_LENGTH,
+    `${label}必须简短（≤${MAX_REMINDER_LENGTH} 字符，实际 ${text.length}）：这是给模型看的提示，不是说明书\n${text}`,
+  );
 }
 
 function assertPollReminder(message) {
   const text = reminderText(message);
   assert.ok(text.startsWith("<system-reminder>"), `提醒必须以 <system-reminder> 开头：${text}`);
-  for (const marker of ["你刚查询了子智能体状态", "与是否查询无关", "避免再次查询"]) {
+  for (const marker of ["不要反复查询", "完成通知会自动送达", "interrupt_agent"]) {
     assert.ok(text.includes(marker), `轮询提醒必须包含「${marker}」，实际：${text}`);
   }
-  assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」（需求：对 list_agents 用「避免」）");
+  assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」类硬词");
+  assertShortReminder(text, "轮询提醒");
   assert.equal(message.source.kind, "subagent-wait-reminder");
   assert.equal(message.source.form, "notice");
   assert.match(message.source.summary, /poll/);
@@ -244,10 +260,11 @@ function assertPollReminder(message) {
 function assertWaitReminder(message) {
   const text = reminderText(message);
   assert.ok(text.startsWith("<system-reminder>"), `提醒必须以 <system-reminder> 开头：${text}`);
-  for (const marker of ["你刚调用了等待工具", "与是否等待", "避免反复调用 wait_agent", "结束本轮"]) {
+  for (const marker of ["不要反复调用 wait_agent", "完成通知会自动送达"]) {
     assert.ok(text.includes(marker), `等待提醒必须包含「${marker}」，实际：${text}`);
   }
-  assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」（需求：用「避免」）");
+  assert.equal(text.includes("禁止"), false, "提醒不得用「禁止」类硬词");
+  assertShortReminder(text, "等待提醒");
   assert.equal(message.source.kind, "subagent-wait-reminder");
   assert.equal(message.source.form, "notice");
   assert.match(message.source.summary, /wait/);
@@ -271,11 +288,12 @@ test("wiring: registers the two waterfall hooks and nothing that intercepts call
 test("waterfall: next() is reached exactly once for every call, watched or not", async () => {
   const p = mount();
   const cases = [
-    ["watched success", exec("subagent"), startedSubagent()],
+    ["watched poll", exec("list_agents"), okText("sub-1: running")],
     ["watched wait", exec("wait_agent"), okText('{"timedOut":true}')],
     ["unwatched tool", exec("read_file"), okText("file body")],
+    ["dispatch (not watched)", exec("subagent"), startedSubagent()],
     ["failed watched call", exec("list_agents"), failed("denied")],
-    ["call without an agent", execWithoutAgent("subagent"), startedSubagent()],
+    ["call without an agent", execWithoutAgent("list_agents"), okText("sub-1: running")],
   ];
   for (const [label, call, result] of cases) {
     const { nextCalls } = await p.run(call, result);
@@ -283,80 +301,33 @@ test("waterfall: next() is reached exactly once for every call, watched or not",
   }
 });
 
-// --- dispatch detection --------------------------------------------------
+// --- dispatch is deliberately not watched --------------------------------
 
-test("dispatch: a successful subagent call injects one dispatch reminder", async () => {
+test("dispatch: starting a subagent injects nothing", async () => {
   const p = mount();
-  const { decision, nextCalls } = await p.run(exec("subagent"), startedSubagent("sub-1"));
-
-  assert.equal(nextCalls, 1);
-  const contexts = injected(decision);
-  assert.equal(contexts.length, 1, "一次派发只注入一条提醒");
-  assertDispatchReminder(contexts[0]);
-  assert.equal(decision.kind, "accept", "下游的 accept 变体必须保留");
-});
-
-test("dispatch: subagent_fork is the same action as subagent", async () => {
-  const p = mount();
-  const { decision } = await p.run(exec("subagent_fork"), startedSubagent("sub-fork"));
-  const contexts = injected(decision);
-  assert.equal(contexts.length, 1);
-  assertDispatchReminder(contexts[0]);
-});
-
-test("rename fallback: an unknown tool name with the fixed render text counts as a dispatch", async () => {
-  const p = mount();
-  const { decision } = await p.run(exec("delegate_task"), startedSubagent("sub-renamed"));
-  const contexts = injected(decision);
-  assert.equal(contexts.length, 1, "派发工具改名后仍须靠固定返回文本命中");
-  assertDispatchReminder(contexts[0]);
-});
-
-test("rename fallback: only text blocks are scanned for the render prefix", async () => {
-  const p = mount();
-  // Shaped after the declared ImageBlock arm; only `type` matters to the filter.
-  const imageOnly = {
-    isError: false,
-    value: null,
-    content: [{ type: "image", attachment: { id: "attachment-1" } }],
-  };
-  const noText = await p.run(exec("delegate_task"), imageOnly);
-  assert.deepEqual(injected(noText.decision), [], "没有 text 块就没有可匹配的渲染文本");
-
-  const mixed = {
-    isError: false,
-    value: null,
-    content: [
-      { type: "image", attachment: { id: "attachment-1" } },
-      { type: "text", text: "started subagent sub-mixed" },
-    ],
-  };
-  const withText = await p.run(exec("delegate_task"), mixed);
-  const contexts = injected(withText.decision);
-  assert.equal(contexts.length, 1, "混在非 text 块之间的渲染文本仍须命中");
-  assertDispatchReminder(contexts[0]);
-});
-
-test("rename fallback: a prefix that is not at the start of the text does not count", async () => {
-  const p = mount();
-  for (const text of ["note: started subagent sub-5", "started subagent"]) {
-    const { decision } = await p.run(exec("read_file"), okText(text));
-    assert.deepEqual(injected(decision), [], `「${text}」不是固定渲染文本，不应命中`);
+  for (const toolName of ["subagent", "subagent_fork"]) {
+    const { decision, nextCalls } = await p.run(exec(toolName), startedSubagent("sub-1"));
+    assert.equal(nextCalls, 1, "不注入也必须走完瀑布");
+    assert.deepEqual(injected(decision), [], `派发不是轮询：${toolName} 不应注入提醒`);
+    assert.equal(decision.kind, "accept");
   }
 });
 
-test("failed calls: isError skips the reminder for every watched action", async (t) => {
+test("dispatch: the fixed render text is no longer a trigger", async () => {
+  const p = mount();
+  const { decision } = await p.run(exec("delegate_task"), startedSubagent("sub-renamed"));
+  assert.deepEqual(injected(decision), [], "文本兜底随派发提醒一起移除");
+});
+
+test("failed calls: isError skips the reminder for both watched actions", async (t) => {
   const cases = [
-    { label: "subagent", name: "subagent" },
-    { label: "subagent_fork", name: "subagent_fork" },
+    { label: "list_agents", name: "list_agents" },
     { label: "wait_agent", name: "wait_agent" },
-    // Even a failure whose text looks like the render must be skipped: no child is running.
-    { label: "renamed dispatch tool whose failure text starts with the render prefix", name: "delegate_task" },
   ];
   for (const c of cases) {
     await t.test(c.label, async () => {
       const p = mount();
-      const { decision, nextCalls } = await p.run(exec(c.name), failed("started subagent never-happened"));
+      const { decision, nextCalls } = await p.run(exec(c.name), failed("denied"));
       assert.equal(nextCalls, 1);
       assert.deepEqual(injected(decision), [], "失败/被拒的调用没有子智能体在跑，不得注入提醒");
       assert.equal(decision.kind, "accept");
@@ -366,7 +337,7 @@ test("failed calls: isError skips the reminder for every watched action", async 
 
 test("a call with no caller agent injects nothing and does not throw", async () => {
   const p = mount();
-  const { decision, nextCalls } = await p.run(execWithoutAgent("subagent"), startedSubagent());
+  const { decision, nextCalls } = await p.run(execWithoutAgent("list_agents"), okText("sub-1: running"));
   assert.equal(nextCalls, 1);
   assert.deepEqual(injected(decision), [], "没有 agent 就没有可提醒的对象");
   assert.equal(decision.kind, "accept");
@@ -409,50 +380,27 @@ test("unrelated tools: the downstream decision is returned untouched", async () 
 
 // --- the per-step latch --------------------------------------------------
 
-test("step latch: a fan-out of three dispatches in one step is reminded once", async () => {
-  const p = mount();
-  const first = await p.run(exec("subagent"), startedSubagent("sub-a"));
-  assert.equal(injected(first.decision).length, 1, "本步第一次派发必须提醒");
-
-  for (const id of ["sub-b", "sub-c"]) {
-    const later = await p.run(exec("subagent"), startedSubagent(id));
-    assert.equal(injected(later.decision).length, 0, `同一 step 内第 N 个派发（${id}）不得重复提醒`);
-    assert.equal(later.nextCalls, 1, "去重不得跳过下游瀑布");
-  }
-});
-
-test("step latch: both dispatch tool names share one latch", async () => {
-  const p = mount();
-  const canonical = await p.run(exec("subagent"), startedSubagent("sub-a"));
-  const forked = await p.run(exec("subagent_fork"), startedSubagent("sub-b"));
-  const renamed = await p.run(exec("delegate_task"), startedSubagent("sub-c"));
-
-  assert.equal(injected(canonical.decision).length, 1, "第一次派发提醒");
-  assert.equal(injected(forked.decision).length, 0, "subagent_fork 与 subagent 是同一类动作");
-  assert.equal(injected(renamed.decision).length, 0, "文本兜底命中的也是同一类动作");
-});
-
 test("step latch: agent/pre-step re-arms the reminder for the next step", async () => {
   const p = mount();
-  const stepOne = await p.run(exec("subagent"), startedSubagent("sub-a"));
+  const stepOne = await p.run(exec("list_agents"), okText("sub-a: running"));
   assert.equal(injected(stepOne.decision).length, 1);
 
   const boundary = await p.beginStep(AGENT_A);
   assert.equal(boundary.nextCalls, 1, "pre-step 也必须走完瀑布");
 
-  const stepTwo = await p.run(exec("subagent"), startedSubagent("sub-b"));
+  const stepTwo = await p.run(exec("list_agents"), okText("sub-b: running"));
   assert.equal(injected(stepTwo.decision).length, 1, "新 step 必须重新提醒");
 
   await p.beginStep(AGENT_A);
-  const stepThree = await p.run(exec("subagent"), startedSubagent("sub-c"));
+  const stepThree = await p.run(exec("list_agents"), okText("sub-c: running"));
   assert.equal(injected(stepThree.decision).length, 1, "连续跨步，每一步都重新提醒");
 });
 
 test("step latch: the latch is per agent, not global", async () => {
   const p = mount();
-  const a = await p.run(exec("subagent", AGENT_A), startedSubagent("sub-a"));
-  const b = await p.run(exec("subagent", AGENT_B), startedSubagent("sub-b"));
-  const aAgain = await p.run(exec("subagent", AGENT_A), startedSubagent("sub-a2"));
+  const a = await p.run(exec("list_agents", AGENT_A), okText("sub-a: running"));
+  const b = await p.run(exec("list_agents", AGENT_B), okText("sub-b: running"));
+  const aAgain = await p.run(exec("list_agents", AGENT_A), okText("sub-a: running"));
 
   assert.equal(injected(a.decision).length, 1);
   assert.equal(injected(b.decision).length, 1, "另一个 agent 的同类动作有自己的闩");
@@ -461,23 +409,10 @@ test("step latch: the latch is per agent, not global", async () => {
 
 test("step latch: another agent's step boundary does not re-arm this agent", async () => {
   const p = mount();
-  await p.run(exec("subagent", AGENT_A), startedSubagent("sub-a"));
+  await p.run(exec("list_agents", AGENT_A), okText("sub-a: running"));
   await p.beginStep(AGENT_B);
-  const again = await p.run(exec("subagent", AGENT_A), startedSubagent("sub-a2"));
+  const again = await p.run(exec("list_agents", AGENT_A), okText("sub-a: running"));
   assert.equal(injected(again.decision).length, 0, "pre-step 只能清它自己那个 agent 的闩");
-});
-
-test("step latch: dispatch and poll are latched separately", async () => {
-  const p = mount();
-  const dispatch = await p.run(exec("subagent"), startedSubagent("sub-1"));
-  const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
-  const dispatchAgain = await p.run(exec("subagent"), startedSubagent("sub-2"));
-  const pollAgain = await p.run(exec("list_agents"), okText("sub-1: running"));
-
-  assert.equal(injected(dispatch.decision).length, 1);
-  assert.equal(injected(poll.decision).length, 1, "一类动作的闩不得压掉另一类");
-  assert.equal(injected(dispatchAgain.decision).length, 0);
-  assert.equal(injected(pollAgain.decision).length, 0);
 });
 
 test("step latch: repeated polls in one step are reminded once", async () => {
@@ -486,6 +421,7 @@ test("step latch: repeated polls in one step are reminded once", async () => {
   const second = await p.run(exec("list_agents"), okText("sub-1: still running"));
   assert.equal(injected(first.decision).length, 1);
   assert.equal(injected(second.decision).length, 0);
+  assert.equal(second.nextCalls, 1, "去重不得跳过下游瀑布");
 });
 
 test("step latch: repeated wait_agent calls in one step are reminded once", async () => {
@@ -499,16 +435,14 @@ test("step latch: repeated wait_agent calls in one step are reminded once", asyn
   assert.equal(second.nextCalls, 1, "去重不得跳过下游瀑布");
 });
 
-test("step latch: wait is latched separately from dispatch and poll", async () => {
+test("step latch: wait is latched separately from poll", async () => {
   const p = mount();
-  const dispatch = await p.run(exec("subagent"), startedSubagent("sub-1"));
   const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
   const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
   const waitAgain = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
 
-  assert.equal(injected(dispatch.decision).length, 1);
   assert.equal(injected(poll.decision).length, 1, "轮询闩不受等待影响");
-  assert.equal(injected(wait.decision).length, 1, "等待闩独立于另外两类");
+  assert.equal(injected(wait.decision).length, 1, "等待闩独立于轮询闩");
   assert.equal(injected(waitAgain.decision).length, 0, "等待闩只压同一步内的重复等待");
 });
 
@@ -537,15 +471,11 @@ test("step latch: wait latch is per agent", async () => {
 
 test("decision shape: the injected message is a user notice with a stable source", async () => {
   const p = mount();
-  const dispatch = await p.run(exec("subagent"), startedSubagent("sub-1"));
   const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
   const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
-  const [dispatchMessage, pollMessage, waitMessage] = injected(dispatch.decision).concat(
-    injected(poll.decision),
-    injected(wait.decision),
-  );
+  const [pollMessage, waitMessage] = injected(poll.decision).concat(injected(wait.decision));
 
-  for (const message of [dispatchMessage, pollMessage, waitMessage]) {
+  for (const message of [pollMessage, waitMessage]) {
     assert.equal(message.role, "user");
     assert.equal(typeof message.id, "string", "消息必须带 id");
     assert.ok(message.id.length > 0, "消息 id 不能为空");
@@ -554,10 +484,8 @@ test("decision shape: the injected message is a user notice with a stable source
     assert.equal(typeof message.source.summary, "string");
   }
 
-  assert.notEqual(dispatchMessage.id, pollMessage.id, "两条消息必须是不同消息");
-  assert.notEqual(waitMessage.id, pollMessage.id, "等待提醒也必须是独立消息");
-  assert.notEqual(dispatchMessage.source.summary, pollMessage.source.summary, "summary 应指明是哪类动作");
-  assert.notEqual(waitMessage.source.summary, pollMessage.source.summary, "等待的 summary 应与轮询区分");
+  assert.notEqual(waitMessage.id, pollMessage.id, "两条消息必须是不同消息");
+  assert.notEqual(waitMessage.source.summary, pollMessage.source.summary, "summary 应指明是哪类动作");
 });
 
 test("decision shape: existing downstream contexts are kept after the reminder", async () => {
@@ -568,10 +496,10 @@ test("decision shape: existing downstream contexts are kept after the reminder",
     content: [{ type: "text", text: "context added downstream" }],
     source: { kind: "some-other-plugin" },
   };
-  const downstreamContent = [{ type: "text", text: "started subagent sub-1" }];
+  const downstreamContent = [{ type: "text", text: "sub-1: running" }];
   const downstream = accept({ content: downstreamContent, additionalContexts: [existing] });
 
-  const { decision } = await p.run(exec("subagent"), startedSubagent("sub-1"), downstream);
+  const { decision } = await p.run(exec("list_agents"), okText("sub-1: running"), downstream);
   const contexts = injected(decision);
 
   assert.equal(decision.kind, "accept");
@@ -591,7 +519,7 @@ test("decision shape: a non-accept downstream decision keeps its variant and fie
   const feedback = [{ type: "text", text: "blocked by policy" }];
   const downstream = { kind: "block", feedback };
 
-  const { decision } = await p.run(exec("subagent"), startedSubagent("sub-1"), downstream);
+  const { decision } = await p.run(exec("list_agents"), okText("sub-1: running"), downstream);
   assert.equal(decision.kind, "block", "不得把 block 决策改写成 accept");
   assert.deepEqual(decision.feedback, feedback, "block 变体的 feedback 必须保留");
   assert.equal(injected(decision).length, 1);
@@ -602,4 +530,57 @@ test("pre-step: the runtime decision is passed through unchanged", async () => {
   const { decision, nextCalls, entered } = await p.beginStep(AGENT_A);
   assert.equal(nextCalls, 1, "pre-step 必须调用一次 next()");
   assert.equal(decision, entered, "必须原样返回运行时决策，否则整个 agent loop 的入口被改写");
+});
+
+// --- per-action switches -------------------------------------------------
+
+test("switch: poll off silences only the status-check reminder", async () => {
+  const p = mount({ poll: false, wait: true });
+  const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
+  assert.equal(poll.nextCalls, 1, "关掉的只是注入，瀑布照走");
+  assert.deepEqual(injected(poll.decision), [], "poll 关闭后 list_agents 之后不得注入");
+
+  const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.equal(injected(wait.decision).length, 1, "关掉一类不得连带另一类");
+  assertWaitReminder(injected(wait.decision)[0]);
+});
+
+test("switch: wait off silences only the wait reminder", async () => {
+  const p = mount({ poll: true, wait: false });
+  const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.deepEqual(injected(wait.decision), [], "wait 关闭后不得注入");
+
+  const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
+  assert.equal(injected(poll.decision).length, 1, "poll 仍然开着");
+  assertPollReminder(injected(poll.decision)[0]);
+});
+
+test("switch: both off injects nothing and still runs the waterfall", async () => {
+  const p = mount({ poll: false, wait: false });
+  for (const [call, result] of [
+    [exec("list_agents"), okText("sub-1: running")],
+    [exec("wait_agent"), okText('{"timedOut":true}')],
+  ]) {
+    const run = await p.run(call, result);
+    assert.equal(run.nextCalls, 1, `${call.name}: 关掉注入也必须走完瀑布`);
+    assert.deepEqual(injected(run.decision), [], `${call.name}: 两个开关都关就没有提醒`);
+    assert.equal(run.decision.kind, "accept", "下游决策原样返回");
+  }
+});
+
+test("switch: an absent key falls back to the shipped value", async () => {
+  // `wait` written, `poll` absent → poll gets the shipped value (off).
+  const p = mount({ wait: true });
+  const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
+  assert.deepEqual(injected(poll.decision), [], "没写的 key 取出厂值：poll 的出厂值是关");
+  const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.equal(injected(wait.decision).length, 1, "写了的 key 按写的算");
+});
+
+test("shipped switches: apply() without a second argument silences the poll reminder only", async () => {
+  const p = mount(SHIPPED);
+  const poll = await p.run(exec("list_agents"), okText("sub-1: running"));
+  assert.deepEqual(injected(poll.decision), [], "出厂 poll: false —— list_agents 之后不注入");
+  const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
+  assert.equal(injected(wait.decision).length, 1, "出厂 wait: true —— 等待仍注入");
 });
