@@ -6,7 +6,7 @@
 | --- | --- |
 | 插件形态 | 纯 Host 侧（无 `dsh.client`、无浏览器半边） |
 | 源码版本 | `0.1.0` |
-| 安装状态 | **未安装**（用户未授权装入 `web` profile） |
+| 安装状态 | **未安装**（用户未授权装入 `web` profile）。2026-12-12 用户裁定：不安装，先放着 |
 | 目标运行时 | DSH `0.2.2-rc.5`（机制出处全部核对该版本源码） |
 | 运行时依赖 | 零（只用 `node:crypto`） |
 | 本地验证 | `node test/self-test.mjs` → 38/38；`node scripts/check.mjs` → PASS |
