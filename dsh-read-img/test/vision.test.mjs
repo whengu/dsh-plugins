@@ -167,6 +167,43 @@ test("callVision: disables thinking by default", async () => {
   assert.equal(body.max_tokens, 128);
 });
 
+test("callVision: retries any failure immediately and returns the eventual answer", async () => {
+  let calls = 0;
+  const impl = async () => {
+    calls += 1;
+    if (calls === 1) return new Response("bad gateway", { status: 502 });
+    if (calls === 2) throw new Error("ECONNRESET");
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  assert.equal(await callVision(CONFIG, "data:image/png;base64,AAA", "", undefined, impl), "ok");
+  assert.equal(calls, 3, "502 then a network throw then success: three attempts, no delay semantics to wait out");
+});
+
+test("callVision: after 5 retries the LAST error is returned (6 attempts total)", async () => {
+  let calls = 0;
+  const impl = async () => {
+    calls += 1;
+    return new Response("no key", { status: 401 });
+  };
+  await assert.rejects(callVision(CONFIG, "data:image/png;base64,AAA", "", undefined, impl), /HTTP 401.*no key/s);
+  assert.equal(calls, 6, "initial attempt plus exactly 5 retries, whatever the status");
+});
+
+test("callVision: caller cancellation is never retried", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let calls = 0;
+  const impl = async () => {
+    calls += 1;
+    throw Object.assign(new Error("aborted"), { name: "AbortError" });
+  };
+  await assert.rejects(callVision(CONFIG, "data:image/png;base64,AAA", "", controller.signal, impl), /已取消/);
+  assert.equal(calls, 1, "a cancelled caller gets one attempt and the cancellation back");
+});
+
 test("callVision: leaves the thinking switch out when thinking is enabled", async () => {
   const { impl, calls } = stubFetch({ body: { choices: [{ message: { content: "ok" } }] } });
   await callVision({ ...CONFIG, thinking: true }, "data:image/png;base64,AAA", "q", undefined, impl);

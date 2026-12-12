@@ -6,6 +6,14 @@
 /** Refuse absurd response bodies before reading them into memory. */
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
+/**
+ * Retries after the first attempt when the endpoint call fails for any
+ * reason — any HTTP status, network error, our own deadline, an unreadable
+ * or oversized body. Retries are immediate (no delay). The caller's own
+ * cancellation is the one exception: it is never retried.
+ */
+const MAX_RETRIES = 5;
+
 /** Error whose message is safe to show to the model verbatim. */
 export class VisionError extends Error {
   /**
@@ -145,7 +153,15 @@ async function readBodyCapped(response) {
 }
 
 /**
- * Call the vision endpoint once.
+ * Call the vision endpoint, retrying any failure immediately.
+ *
+ * One initial attempt plus up to {@link MAX_RETRIES} retries (6 attempts
+ * total). Every failure kind retries — HTTP errors of any status （包括
+ * 401/403/404), network errors, our own deadline, oversized or unreadable
+ * bodies, non-JSON and empty answers — with no delay between attempts. The
+ * single exception is the caller's own cancellation, which stops at once:
+ * retrying would spend the endpoint for a caller who is already gone. When
+ * every attempt fails, the LAST attempt's error is thrown.
  * @param {object} config - normalized plugin config.
  * @param {string} imageUrl - data URL or http(s) URL.
  * @param {string} question - caller question, empty for the default prompt.
@@ -177,6 +193,35 @@ export async function callVision(config, imageUrl, question, signal, fetchImpl =
     ],
   };
 
+  // Serialized once, before the retry loop: on a 10MB image this string is
+  // ~13MB, and re-stringifying it on every attempt would triple the cost of
+  // exactly the requests that are already failing.
+  const payload = JSON.stringify(body);
+
+  let lastError;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    try {
+      return await callVisionOnce(config, endpoint, shownEndpoint, payload, signal, fetchImpl);
+    } catch (error) {
+      lastError = error;
+      if (signal?.aborted === true) throw error;
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * One attempt at the endpoint call. Every failure leaves as a `VisionError`
+ * so the retry loop above (and ultimately the model) sees one shape.
+ * @param {object} config
+ * @param {string} endpoint
+ * @param {string} shownEndpoint - credential-sanitized endpoint for messages.
+ * @param {string} payload - serialized request body, shared across retries.
+ * @param {AbortSignal | undefined} signal
+ * @param {typeof fetch} fetchImpl
+ * @returns {Promise<string>}
+ */
+async function callVisionOnce(config, endpoint, shownEndpoint, payload, signal, fetchImpl) {
   const { signal: requestFxSignal, dispose } = requestSignal(signal, config.timeoutMs);
   let response;
   try {
@@ -186,7 +231,7 @@ export async function callVision(config, imageUrl, question, signal, fetchImpl =
         "Content-Type": "application/json",
         ...(config.apiKey.length > 0 ? { Authorization: `Bearer ${config.apiKey}` } : {}),
       },
-      body: JSON.stringify(body),
+      body: payload,
       signal: requestFxSignal,
     });
   } catch (error) {
