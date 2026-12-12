@@ -433,9 +433,12 @@ export function createToolSummaryReader(ctx, limits = DEFAULT_LIMITS) {
 		/**
 		 * Answer for one viewing scope.
 		 *
-		 * Order of preference: the cached answer for this session, then a fresh read
-		 * (which remembers itself when a live agent served it), then the remembered
-		 * answer marked `stale`, then the deployment catalog marked `global`.
+		 * Order of preference: the cached answer for this session (scope- and
+		 * agent-instance-checked), then — when no agent is alive — the
+		 * remembered answer marked `stale` (served before paying for a full
+		 * read), then a fresh read (which remembers itself when a live agent
+		 * served it; a failed fresh read also falls back to the remembered
+		 * answer), then the deployment catalog marked `global`.
 		 * @param sessionId - the session whose agent should answer, if any.
 		 * @returns the summary the browser renders.
 		 */
@@ -450,35 +453,55 @@ export function createToolSummaryReader(ctx, limits = DEFAULT_LIMITS) {
 			// "no active agent" even after the session came alive. A hit is therefore only
 			// reusable when its scope still matches reality; the check is one map lookup
 			// and no registry clone.
-			const alive = resolveAgent(ctx, sessionId) !== void 0;
+			const agentNow = resolveAgent(ctx, sessionId);
+			const alive = agentNow !== void 0;
 			const hit = cached.get(key);
-			if (hit !== void 0 && (hit.scope === "agent") === alive) {
+			// The scope check alone is not enough: an agent released and rebuilt
+			// with a different restrict/preset (same registry names, so no
+			// `tools/change` ever fires) would otherwise inherit its
+			// predecessor's cached answer. Agent answers are therefore pinned
+			// to the exact agent instance that produced them.
+			if (
+				hit !== void 0 &&
+				(hit.summary.scope === "agent") === alive &&
+				(hit.summary.scope !== "agent" || hit.agent === agentNow)
+			) {
 				// Refresh insertion order so eviction is least-recently-USED, not
 				// first-come: a session the reader keeps opening must not be the one
 				// dropped for an older one they never revisited.
 				cached.delete(key);
 				cached.set(key, hit);
-				return hit;
+				return hit.summary;
+			}
+			// No live agent but a remembered answer exists: serve it first,
+			// marked stale, instead of paying a full uncached registry walk to
+			// reproduce the deployment catalog only to throw it away — on a
+			// dead agent's session that was the common case, every read.
+			if (!alive) {
+				const past = remembered.get(key);
+				if (past !== void 0) {
+					return { ...past.summary, stale: true, recordedAt: past.at };
+				}
 			}
 			const result = readToolSummary(ctx, sessionId, limits);
-			if (result.ok !== true) return result;
+			if (result.ok !== true) {
+				// A failed live read must not erase a remembered answer that can
+				// still be shown honestly as stale; only with no memory at all
+				// does the failure itself surface.
+				const past = remembered.get(key);
+				if (past !== void 0) {
+					return { ...past.summary, stale: true, recordedAt: past.at };
+				}
+				return result;
+			}
 			if (result.scope === "agent") {
 				remembered.delete(key);
 				remembered.set(key, { summary: result, at: result.readAt });
 				bound(remembered, limits.maxRememberedSessions ?? MAX_CACHED_SCOPES);
-			} else {
-				// No live agent this time. A remembered answer is this session's own
-				// numbers from when it did have one, so it beats the deployment catalog —
-				// and it is marked, with its own timestamp, so the browser can say so.
-				const past = remembered.get(key);
-				if (past !== void 0) {
-					// Not cached: the next read must be free to find a live agent again.
-					return { ...past.summary, stale: true, recordedAt: past.at };
-				}
 			}
 			// Cache only successful current answers. A transient failure must not stick,
 			// and a stale answer must not be cached (a fresh read should win next time).
-			cached.set(key, result);
+			cached.set(key, { summary: result, agent: result.scope === "agent" ? agentNow : void 0 });
 			bound(cached, MAX_CACHED_SCOPES);
 			return result;
 		},

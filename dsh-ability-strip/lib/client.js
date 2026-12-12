@@ -750,6 +750,11 @@ function computePlacement(rect, viewport) {
 				if (!result.ok) {
 					return { error: `${result.error.code}: ${result.error.message}` };
 				}
+				// Shape-validate like the tools block: an ok:true envelope with an
+				// unrecognizable value is a read failure, not an empty catalog.
+				if (!Array.isArray(result.value?.skills)) {
+					return { error: "技能目录返回了无法识别的形状" };
+				}
 				return { entries: result.value.skills };
 			} catch (error) {
 				return { error: describeRead(error, signal) };
@@ -772,6 +777,9 @@ function computePlacement(rect, viewport) {
 				if (!result.ok) {
 					return { error: `${result.error.code}: ${result.error.message}` };
 				}
+				if (!Array.isArray(result.value?.entries)) {
+					return { error: "清单返回了无法识别的形状" };
+				}
 				return { snapshot: result.value };
 			} catch (error) {
 				return { error: describeRead(error, signal) };
@@ -793,6 +801,9 @@ function computePlacement(rect, viewport) {
 				if (signal?.aborted === true) return { error: READ_ABORTED };
 				if (!result.ok) {
 					return { error: `${result.error.code}: ${result.error.message}` };
+				}
+				if (!Array.isArray(result.value?.bundles)) {
+					return { error: "包清单返回了无法识别的形状" };
 				}
 				return { bundles: result.value };
 			} catch (error) {
@@ -1020,13 +1031,18 @@ function computePlacement(rect, viewport) {
 			if (tools?.error !== void 0) {
 				return make({ kind: "tools-error", tone: "error", word: "工具清单读取失败", note: String(tools.error), summary: "读取失败", mark: "error" });
 			}
+			const dataQualifier = stale
+				? `上次活跃时（${formatWhen(tools.recordedAt)}）`
+				: global
+					? "部署级注册表"
+					: "";
 			if (inventory.state === "error") {
 				return make({
 					kind: "inventory-error",
 					tone: "error",
 					word: "MCP 配置读取失败",
 					note: String(inventory.error ?? "未知错误"),
-					summary: connected ? `配置读取失败 · ${totalMcpTools} 个 MCP 工具` : "配置读取失败",
+					summary: connected ? `配置读取失败 · ${dataQualifier || "当前读数"} ${totalMcpTools} 个 MCP 工具` : "配置读取失败",
 					mark: "error",
 				});
 			}
@@ -1036,11 +1052,6 @@ function computePlacement(rect, viewport) {
 			if (inventory.state === "pending") {
 				return make({ kind: "pending", tone: "warn", word: "读取中", note: "", summary: "读取中", mark: "pending" });
 			}
-			const dataQualifier = stale
-				? `上次活跃时（${formatWhen(tools.recordedAt)}）`
-				: global
-					? "部署级注册表"
-					: "";
 			// Independent Loader failure outranks non-current tool readings. The
 			// failure stays visible, but stale/global numbers keep their qualifier
 			// and never turn back into a green current count.
@@ -1546,7 +1557,9 @@ function computePlacement(rect, viewport) {
  * renders, so a change to the strip's internals cannot silently change this tree.
  * @param props - the payload's `skills` block.
  */
-function SkillsSection({ skills }) {
+const MemoToolRow = typeof React.memo === "function" ? React.memo(ToolRow) : ToolRow;
+
+		function SkillsSection({ skills }) {
 	const entries = skills.entries ?? [];
 	return h(
 		"div",
@@ -1691,7 +1704,7 @@ function McpServerBlock({ server, current, qualifier }) {
 			? h(
 					"div",
 					{ style: { paddingLeft: 19, display: "flex", flexDirection: "column" } },
-					server.tools.map((tool, index) => h(ToolRow, { key: `${index}:${tool.name}`, tool })),
+					server.tools.map((tool, index) => h(MemoToolRow, { key: `${index}:${tool.name}`, tool })),
 				)
 			: null,
 	);
@@ -1824,7 +1837,7 @@ function BundlesSection({ bundles }) {
 		body = h(
 			"div",
 			{ style: { display: "flex", flexDirection: "column" } },
-			local.map((tool, index) => h(ToolRow, { key: `${index}:${tool.name}`, tool })),
+			local.map((tool, index) => h(MemoToolRow, { key: `${index}:${tool.name}`, tool })),
 		);
 	}
 
@@ -2190,6 +2203,13 @@ function McpChip({ view, onShowFault }) {
 			// reader to show it to, and the compensating request could not be aborted by the
 			// cleanup that already ran.
 			const mounted = React.useRef(true);
+			// The latest generation's `run`, published by effect below. Compensation
+			// must go through this ref, never through the in-flight read's own
+			// closure: a session/preset switch recreates `run`, its mount effect
+			// is dropped by this same in-flight guard, and the old closure would
+			// re-read the stale generation forever (hiding fresh data behind
+			// "配置未就绪" until the reader happened to expand the panel).
+			const runRef = React.useRef(null);
 
 			const run = React.useCallback(
 				async (options) => {
@@ -2206,6 +2226,10 @@ function McpChip({ view, onShowFault }) {
 						// A caller with no options is still a caller: storing `undefined`
 						// here would make the compensation indistinguishable from "nobody
 						// asked", and the pending read would be dropped instead of run.
+						// Abort the superseded read as well: its answer is discarded
+						// either way, and leaving it running makes the compensation
+						// wait for a result nobody will show (up to the 20s ceiling).
+						activeRead.current?.abort();
 						requestId.current += 1;
 						pendingOptions.current = options ?? {};
 						return;
@@ -2288,12 +2312,19 @@ function McpChip({ view, onShowFault }) {
 						const pending = pendingOptions.current;
 						pendingOptions.current = void 0;
 						if (pending !== void 0 && mounted.current) {
-							void run(pending);
+							void runRef.current?.(pending);
 						}
 					}
 				},
 				[sessionId, presetId, currentReadKey],
 			);
+
+			// Publish the current generation's run for the compensation path above.
+			// In an effect, not during render: a ref write while rendering is a
+			// side effect React may replay or discard.
+			React.useEffect(() => {
+				runRef.current = run;
+			}, [run]);
 
 			// Unmount: cancel the in-flight read so it does not keep a Host request
 			// alive for a reader nobody is looking at. Late `setState` calls from that
@@ -2536,7 +2567,7 @@ function McpChip({ view, onShowFault }) {
 								// so this is defensive, not load-bearing.
 								setTimeout(() => rowRef.current?.focus?.(), 0);
 							},
-								loadedAt: payload.loadedAt,
+								loadedAt: snapshotFresh ? payload.loadedAt : void 0,
 								loading: state.refreshing === true,
 								onRefresh: () => void run(),
 								// The panel owns the Escape key, so it is also the only place that
@@ -2576,7 +2607,7 @@ function McpChip({ view, onShowFault }) {
 											icon: h(ui.IconSkillOutlineRegular, { size: 13 }),
 											summary: skillsSummary,
 											note: "本会话可见的 skill 数量",
-											badge: state.phase !== "failed" && payload.skills?.error === void 0 ? (payload.skills?.entries?.length ?? 0) : void 0,
+											badge: snapshotFresh && state.phase !== "failed" && payload.skills?.error === void 0 ? (payload.skills?.entries?.length ?? 0) : void 0,
 											expanded: expandedRows.skills === true,
 											onToggle: () => toggleRow("skills"),
 										},
@@ -2593,6 +2624,7 @@ function McpChip({ view, onShowFault }) {
 											// No badge for a deployment catalog: that number is not this session's,
 											// and the badge is the most count-looking slot on the row.
 											badge:
+												snapshotFresh &&
 												state.phase !== "failed" &&
 												payload.tools?.error === void 0 && payload.tools?.scope === "agent"
 													? (payload.tools?.local?.length ?? 0)
@@ -2610,7 +2642,7 @@ function McpChip({ view, onShowFault }) {
 											icon: h(ui.IconCordisPluginOutlineRegular, { size: 13 }),
 											summary: bundlesSummary,
 											note: "profile 已启用的 bundle",
-											badge: state.phase !== "failed" && payload.bundles?.error === void 0 ? bundleCount : void 0,
+											badge: snapshotFresh && state.phase !== "failed" && payload.bundles?.error === void 0 ? bundleCount : void 0,
 											expanded: expandedRows.bundles === true,
 											onToggle: () => toggleRow("bundles"),
 										},
@@ -2727,6 +2759,7 @@ function McpChip({ view, onShowFault }) {
 		 */
 		function DetailPanel({ anchorRef, onClose, loadedAt, loading, onRefresh, onClearSearch, children }) {
 			const [pos, setPos] = React.useState(null);
+			const posRef = React.useRef(null);
 			const panelRef = React.useRef(null);
 			const hasFocused = React.useRef(false);
 			// `onClose` is a new function on every parent render. Holding it in a ref
@@ -2754,12 +2787,26 @@ function McpChip({ view, onShowFault }) {
 				const place = () => {
 					const anchor = anchorRef.current;
 					if (anchor === null) return;
-					setPos(
-						computePlacement(anchor.getBoundingClientRect(), {
-							width: window.innerWidth,
-							height: window.innerHeight,
-						}),
-					);
+					const next = computePlacement(anchor.getBoundingClientRect(), {
+						width: window.innerWidth,
+						height: window.innerHeight,
+					});
+					// Layout observers fire for changes that do not move the panel
+					// (the composer dock resizing around it); re-rendering the whole
+					// panel for an identical placement is pure waste, so compare first.
+					const prev = posRef.current;
+					if (
+						prev !== null &&
+						prev.left === next.left &&
+						prev.width === next.width &&
+						prev.maxHeight === next.maxHeight &&
+						prev.top === next.top &&
+						prev.bottom === next.bottom
+					) {
+						return;
+					}
+					posRef.current = next;
+					setPos(next);
 				};
 				place();
 				window.addEventListener("resize", place);

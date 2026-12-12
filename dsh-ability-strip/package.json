@@ -1,6 +1,6 @@
 {
   "name": "dsh-ability-strip",
-  "version": "0.18.13",
+  "version": "0.18.14",
   "private": true,
   "description": "A read-only strip docked under the composer in the dsh Web GUI: one MCP mark in the status bar, and skills / tools / MCP / bundles inside its detail panel, served by its own host half.",
   "type": "module",

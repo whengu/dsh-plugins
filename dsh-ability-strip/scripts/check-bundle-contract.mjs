@@ -225,7 +225,7 @@ for (const [label, needle] of [
 	["a cancellable read", "connection.rpc.call(API_CHANNEL, TOOL_ENDPOINT, {"],
 	["the abort signal reaching rpc.call", "}, signal)"],
 	["the latest dropped trigger", "pendingOptions.current = options"],
-	["the compensating read using it", "void run(pending)"],
+	["the compensating read using it (latest generation, via ref)", "void runRef.current?.(pending)"],
 	["unmount cancelling the read", "activeRead.current?.abort()"],
 ]) {
 		if (!source.includes(needle)) problems.push(`client must keep ${label}: ${needle}`);
