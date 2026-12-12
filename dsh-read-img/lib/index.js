@@ -93,7 +93,10 @@ export const Config = z.object({
  */
 export function normalizeConfig(config) {
   const raw = config ?? {};
-  const pick = (key) => (raw[key] === undefined ? DEFAULTS[key] : raw[key]);
+  // `null` means "not set" here, like `undefined`: stringifying it would turn
+  // a missing value into the literal model id "null" that passes every
+  // non-empty check and only fails later, inside a paid request.
+  const pick = (key) => (raw[key] === undefined || raw[key] === null ? DEFAULTS[key] : raw[key]);
   const normalized = {
     enabled: pick("enabled") !== false,
     baseURL: String(pick("baseURL")),
@@ -110,17 +113,25 @@ export function normalizeConfig(config) {
       : [...DEFAULTS.hideTools],
     prompt: String(pick("prompt")),
   };
-  assertPositive(normalized.maxTokens, "maxTokens");
-  assertPositive(normalized.timeoutMs, "timeoutMs");
-  assertPositive(normalized.maxImageBytes, "maxImageBytes");
+  assertIntInRange(normalized.maxTokens, "maxTokens", 1, 1_000_000);
+  assertIntInRange(normalized.timeoutMs, "timeoutMs", 1, 1_800_000);
+  assertIntInRange(normalized.maxImageBytes, "maxImageBytes", 1, 100_000_000);
   if (normalized.model.trim().length === 0) throw new Error("read-img: model 不能为空");
   if (normalized.baseURL.trim().length === 0) throw new Error("read-img: baseURL 不能为空");
   return normalized;
 }
 
-/** @param {number} value @param {string} field */
-function assertPositive(value, field) {
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`read-img: ${field} 必须是正数`);
+/**
+ * Integer-within-range gate for the numeric fields. Fractional or absurd
+ * values (a `maxTokens` of 1e18, a deadline of 1e12 ms) are config errors to
+ * surface at read time, not values to discover inside a request body or an
+ * `AbortSignal.timeout` clamp.
+ * @param {number} value @param {string} field @param {number} min @param {number} max
+ */
+function assertIntInRange(value, field, min, max) {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`read-img: ${field} 必须是 ${min}–${max} 之间的整数`);
+  }
 }
 
 /**
@@ -166,17 +177,27 @@ function digestOf(bytes) {
 function answerSignatureOf(config) {
   return createHash("sha256")
     .update(
-      [
+      // JSON, not a bare separator join: a field containing the separator
+      // could otherwise shift field boundaries and collide two configs.
+      JSON.stringify([
         config.baseURL,
         config.model,
         config.apiKey,
         config.maxTokens,
         config.prompt,
         config.thinking ? "1" : "0",
-      ].join("\u0000"),
+      ]),
     )
     .digest("hex")
     .slice(0, 16);
+}
+
+/** How long a URL answer may be replayed before the URL is fetched again. */
+const URL_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/** @param {AbortSignal | undefined} signal */
+function throwIfAborted(signal) {
+  if (signal?.aborted === true) throw signal.reason ?? new Error("read_img: 已取消");
 }
 
 /**
@@ -185,39 +206,85 @@ function answerSignatureOf(config) {
  * @param {() => ReturnType<typeof normalizeConfig>} deps.getConfig
  * @param {LruCache} deps.cache
  * @param {typeof fetch} [deps.fetchImpl] - injectable for tests.
- * @param {(filePath: string, maxBytes: number) => Promise<{ bytes: Buffer, mime: string }>} [deps.readFileImpl]
+ * @param {(filePath: string, maxBytes: number, signal?: AbortSignal) => Promise<{ bytes: Buffer, mime: string }>} [deps.readFileImpl]
  * @returns {(args: { path?: unknown, question?: unknown }, exec?: { signal?: AbortSignal, agent?: any }) => Promise<string>}
  */
 export function createReader({ getConfig, cache, fetchImpl, readFileImpl }) {
   const readFile = readFileImpl ?? readImageFile;
+  /** In-flight vision calls by cache key: concurrent identical calls share one request. */
+  const inFlight = new Map();
+
+  /**
+   * Run `producer` once per key while it is in flight; later identical calls
+   * join the same promise instead of paying for a second endpoint request.
+   * A joiner's own cancellation rejects only its wait, never the shared call.
+   * @param {string} key
+   * @param {AbortSignal | undefined} signal
+   * @param {() => Promise<string>} producer
+   * @returns {Promise<string>}
+   */
+  function callShared(key, signal, producer) {
+    let pending = inFlight.get(key);
+    if (pending === undefined) {
+      pending = producer();
+      inFlight.set(key, pending);
+      const cleanup = () => {
+        if (inFlight.get(key) === pending) inFlight.delete(key);
+      };
+      pending.then(cleanup, cleanup);
+    }
+    if (signal === undefined) return pending;
+    if (signal.aborted) return Promise.reject(signal.reason ?? new Error("read_img: 已取消"));
+    return Promise.race([
+      pending,
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason ?? new Error("read_img: 已取消")), { once: true });
+      }),
+    ]);
+  }
 
   return async function read(args, exec) {
     const config = getConfig();
+    throwIfAborted(exec?.signal);
     const signature = answerSignatureOf(config);
     const cwd = exec?.agent?.session?.header?.cwd ?? process.cwd();
     const target = toTarget(args?.path, cwd);
     const rawQuestion = typeof args?.question === "string" ? args.question.trim() : "";
-    const question = rawQuestion.slice(0, MAX_QUESTION_CHARS);
+    // Truncation is announced in the sent text itself: the tail past the cap
+    // never reaches the vision model, and silence would read as an answer
+    // about a shorter question than the caller asked.
+    const question =
+      rawQuestion.length > MAX_QUESTION_CHARS
+        ? `${rawQuestion.slice(0, MAX_QUESTION_CHARS)}\n（问题过长，已截断至 ${MAX_QUESTION_CHARS} 字符）`
+        : rawQuestion;
 
     if (target.kind === "url") {
-      const cacheKey = `url\u0000${signature}\u0000${target.url}\u0000${question}`;
+      const cacheKey = JSON.stringify(["url", signature, target.url, question]);
       const cached = cache.get(cacheKey);
       if (cached !== undefined) return cached;
-      const answer = await callVision(config, target.url, question, exec?.signal, fetchImpl);
-      cache.set(cacheKey, answer);
-      return answer;
+      return callShared(cacheKey, exec?.signal, async () => {
+        const answer = await callVision(config, target.url, question, exec?.signal, fetchImpl);
+        // URLs can change under us; their answers expire, file answers don't
+        // (the file key contains the content hash).
+        cache.set(cacheKey, answer, URL_CACHE_TTL_MS);
+        return answer;
+      });
     }
 
-    const { bytes, mime } = await readFile(target.path, config.maxImageBytes);
-    const cacheKey = `file\u0000${signature}\u0000${digestOf(bytes)}\u0000${question}`;
+    const { bytes, mime } = await readFile(target.path, config.maxImageBytes, exec?.signal);
+    throwIfAborted(exec?.signal);
+    const cacheKey = JSON.stringify(["file", signature, digestOf(bytes), question]);
     const cached = cache.get(cacheKey);
     if (cached !== undefined) return `${cached}\n\n(image: ${target.path})`;
 
     const imageUrl = `data:${mime};base64,${bytes.toString("base64")}`;
-    const answer = await callVision(config, imageUrl, question, exec?.signal, fetchImpl);
-    // Cache the model answer only: the path suffix is per-call, so the same
-    // bytes reached through two different paths still report the path asked for.
-    cache.set(cacheKey, answer);
+    const answer = await callShared(cacheKey, exec?.signal, async () => {
+      const fresh = await callVision(config, imageUrl, question, exec?.signal, fetchImpl);
+      // Cache the model answer only: the path suffix is per-call, so the same
+      // bytes reached through two different paths still report the path asked for.
+      cache.set(cacheKey, fresh);
+      return fresh;
+    });
     return `${answer}\n\n(image: ${target.path})`;
   };
 }
@@ -239,7 +306,7 @@ export function registerReadImg(ctx, getConfig) {
         "Use it whenever you need to see a screenshot, photo, diagram or scanned page — for example right after a browser or " +
         "desktop tool saved a screenshot to a path. The chat model itself cannot view images; this tool is how it learns the content. " +
         "Accepts absolute paths, paths relative to the session working directory, and file:// or http(s) URLs. " +
-        "PNG, JPEG, WebP, GIF and BMP are supported.",
+        "PNG, JPEG, WebP, GIF and BMP are supported (SVG is not: the deployed endpoint cannot decode it).",
       parameters: {
         path: {
           type: "string",

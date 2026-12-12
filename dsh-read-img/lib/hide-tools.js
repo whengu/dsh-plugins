@@ -43,10 +43,15 @@ export function installToolHider(ctx, getConfig) {
       if (hidden.size === 0) return next();
       const tools = filterTools(options?.tools, hidden);
       if (tools === options?.tools) return next();
-      // Re-enter the waterfall with the pruned request. The filter is
-      // idempotent, so the second pass finds nothing to remove and takes
-      // `next()` — no recursion.
-      return ctx.llm.stream({ ...options, tools });
+      // Single pass: prune in place and continue the same waterfall.
+      // Re-entering `ctx.llm.stream()` would discard the host's prepared call
+      // (its adapter-generation binding included) and make every listener
+      // ahead of this one run twice on every request. Listeners ahead of the
+      // hider therefore see the unpruned list — they are observers; the
+      // terminal request receives the pruned one, and the pre-execute guard
+      // below still refuses an actual call.
+      if (options !== null && typeof options === "object") options.tools = tools;
+      return next();
     } catch {
       return next();
     }

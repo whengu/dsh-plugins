@@ -49,21 +49,22 @@ test("filterTools: is idempotent, so the stream re-entry terminates", () => {
   assert.equal(twice, once);
 });
 
-test("llm/stream: a request carrying the hidden tool is re-entered without it", () => {
-  const { ctx, listeners, streamed } = fakeCtx();
+test("llm/stream: a request carrying the hidden tool is pruned in place, in one pass", () => {
+  const { listeners, streamed } = fakeCtx();
   const hook = listeners.get("llm/stream");
+  const options = { tools: [READ_IMAGE, READ_IMG], messages: [] };
   let nextCalls = 0;
 
-  const result = hook({ tools: [READ_IMAGE, READ_IMG], messages: [] }, () => {
+  const result = hook(options, () => {
     nextCalls += 1;
     return "next-result";
   });
 
-  assert.equal(result, "stream-result");
-  assert.equal(nextCalls, 0);
-  assert.equal(streamed.length, 1);
-  assert.deepEqual(streamed[0].tools.map((tool) => tool.name), ["read_img"]);
-  assert.deepEqual(streamed[0].messages, []);
+  assert.equal(result, "next-result");
+  assert.equal(nextCalls, 1, "single pass: downstream runs exactly once");
+  assert.equal(streamed.length, 0, "no re-entry through ctx.llm.stream (which would discard the host's prepared call)");
+  assert.deepEqual(options.tools.map((tool) => tool.name), ["read_img"]);
+  assert.deepEqual(options.messages, []);
 });
 
 test("llm/stream: a request without the hidden tool passes straight through", () => {
@@ -123,24 +124,21 @@ test("tools/pre-execute: other tools and missing names pass through", () => {
   assert.equal(guard({}, () => "next"), "next");
 });
 
-test("llm/stream: re-entry terminates after one filtered pass", () => {
+test("llm/stream: pruning never re-enters ctx.llm.stream", () => {
   const listeners = new Map();
-  const streamed = [];
-  const ctx = {
-    on: (event, handler) => listeners.set(event, handler),
-    llm: {
-      // Model the real waterfall: a re-entered stream runs the listeners again.
-      stream(options) {
-        streamed.push(options);
-        return listeners.get("llm/stream")(options, () => "final-result");
+  installToolHider(
+    {
+      on: (event, handler) => listeners.set(event, handler),
+      llm: {
+        stream() {
+          throw new Error("must not re-enter");
+        },
       },
     },
-  };
-  installToolHider(ctx, () => ({ hideTools: ["read_image"] }));
-
-  const result = listeners.get("llm/stream")({ tools: [READ_IMAGE, READ_IMG] }, () => "next-result");
-
+    () => ({ hideTools: ["read_image"] }),
+  );
+  const options = { tools: [READ_IMAGE, READ_IMG] };
+  const result = listeners.get("llm/stream")(options, () => "final-result");
   assert.equal(result, "final-result");
-  assert.equal(streamed.length, 1, "exactly one re-entry, then the filter is a no-op");
-  assert.deepEqual(streamed[0].tools.map((tool) => tool.name), ["read_img"]);
+  assert.deepEqual(options.tools.map((tool) => tool.name), ["read_img"]);
 });

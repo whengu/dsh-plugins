@@ -108,13 +108,54 @@ test("callVision: refuses an oversized response before reading it", async () => 
 
 test("requestSignal: always has a deadline, and honours caller cancellation", () => {
   const deadline = requestSignal(undefined, 10);
-  assert.equal(deadline.aborted, false);
+  assert.equal(deadline.signal.aborted, false);
+  deadline.dispose();
 
   const controller = new AbortController();
   const combined = requestSignal(controller.signal, 60_000);
-  assert.equal(combined.aborted, false);
+  assert.equal(combined.signal.aborted, false);
   controller.abort();
-  assert.equal(combined.aborted, true);
+  assert.equal(combined.signal.aborted, true);
+  combined.dispose();
+});
+
+test("callVision: refuses an oversized chunked body as it streams, without a content-length", async () => {
+  const impl = async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(3 * 1024 * 1024));
+          controller.enqueue(new Uint8Array(3 * 1024 * 1024));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  await assert.rejects(callVision(CONFIG, "data:image/png;base64,AAA", "", undefined, impl), /超过上限/);
+});
+
+test("callVision: a body read failure surfaces as VisionError, not a raw stream error", async () => {
+  const impl = async () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new Error("socket reset"));
+        },
+      }),
+      { status: 200 },
+    );
+  await assert.rejects(
+    callVision(CONFIG, "data:image/png;base64,AAA", "", undefined, impl),
+    /读取视觉端点响应失败.*socket reset/s,
+  );
+});
+
+test("callVision: error messages never carry endpoint credentials", async () => {
+  const { impl } = stubFetch({ throwError: new Error("boom") });
+  await assert.rejects(
+    callVision({ ...CONFIG, baseURL: "http://user:secret@vision.test/v1" }, "data:image/png;base64,AAA", "", undefined, impl),
+    (error) => !error.message.includes("secret") && !error.message.includes("user"),
+  );
 });
 
 test("callVision: disables thinking by default", async () => {

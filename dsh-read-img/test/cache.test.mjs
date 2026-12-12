@@ -42,3 +42,13 @@ test("LruCache: clear empties the cache", () => {
   assert.equal(cache.size, 0);
   assert.equal(cache.get("a"), undefined);
 });
+
+test("LruCache: entries with a TTL expire, entries without one do not", () => {
+  const cache = new LruCache(4);
+  cache.set("short", 1, 0);
+  cache.set("forever", 2);
+  cache.set("long", 3, 60_000);
+  assert.equal(cache.get("short"), undefined, "ttl 0 is already expired");
+  assert.equal(cache.get("forever"), 2);
+  assert.equal(cache.get("long"), 3);
+});

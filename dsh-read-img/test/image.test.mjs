@@ -34,6 +34,7 @@ test("sniffMime: recognises the five supported formats by magic bytes", () => {
   assert.equal(sniffMime(WEBP), "image/webp");
   assert.equal(sniffMime(BMP), "image/bmp");
   assert.equal(sniffMime(Buffer.from("not an image")), undefined);
+  assert.equal(sniffMime(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')), undefined, "SVG is rejected locally: the endpoint cannot decode it");
   assert.equal(sniffMime(Buffer.alloc(0)), undefined);
 });
 
@@ -141,6 +142,32 @@ test("readImageFile: enforces the byte budget before reading", async () => {
     const file = join(dir, "big.png");
     await writeFile(file, Buffer.concat([PNG, Buffer.alloc(64)]));
     await assert.rejects(readImageFile(file, 16), /超过上限/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("readImageFile: refuses non-image bytes even behind a picture extension", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "read-img-"));
+  try {
+    const file = join(dir, "id_rsa.png");
+    await writeFile(file, Buffer.from("-----BEGIN OPENSSH PRIVATE KEY-----\nnot-an-image"));
+    await assert.rejects(readImageFile(file, 1024), /不是图片文件/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("readImageFile: refuses absurd pixel dimensions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "read-img-"));
+  try {
+    const huge = Buffer.alloc(24);
+    huge.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    huge.writeUInt32BE(20000, 16);
+    huge.writeUInt32BE(20000, 20);
+    const file = join(dir, "huge.png");
+    await writeFile(file, huge);
+    await assert.rejects(readImageFile(file, 1024), /尺寸 .* 超过上限/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

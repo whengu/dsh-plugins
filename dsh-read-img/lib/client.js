@@ -83,6 +83,7 @@ window.__ModuleLoader__.load({
 				model: text("model"),
 				maxTokens: maxTokens === undefined || maxTokens === null ? "" : String(maxTokens),
 				apiKey: "",
+				clearApiKey: false,
 			};
 		}
 
@@ -106,9 +107,11 @@ window.__ModuleLoader__.load({
 			if (model !== section.model) ops.push({ op: "set", path: ["model"], value: model });
 			if (maxTokens !== section.maxTokens) ops.push({ op: "set", path: ["maxTokens"], value: maxTokens });
 			// Blank input keeps the stored secret: it never travels back, so there is
-			// nothing to compare against and nothing safe to restate.
+			// nothing to compare against and nothing safe to restate. Clearing is
+			// the explicit opt-in below, and it wins over anything typed.
 			const apiKey = draft.apiKey.trim();
-			if (apiKey.length > 0) ops.push({ op: "set", path: ["apiKey"], value: apiKey });
+			if (draft.clearApiKey === true) ops.push({ op: "set", path: ["apiKey"], value: "" });
+			else if (apiKey.length > 0) ops.push({ op: "set", path: ["apiKey"], value: apiKey });
 			return { ops };
 		}
 
@@ -153,7 +156,7 @@ window.__ModuleLoader__.load({
 					const accepted = await form.mutate(ops, revision);
 					if (accepted === true) {
 						setNotice(t("saved"));
-						setDraft((current) => ({ ...current, apiKey: "" }));
+						setDraft((current) => ({ ...current, apiKey: "", clearApiKey: false }));
 					} else {
 						setNotice(t("refused"));
 					}
@@ -197,6 +200,18 @@ window.__ModuleLoader__.load({
 					),
 				),
 				h(
+					"label",
+					{ style: { display: "flex", alignItems: "center", gap: "8px", fontSize: "12px" } },
+					h("input", {
+						type: "checkbox",
+						checked: draft.clearApiKey === true,
+						disabled: locked,
+						onChange: (event) =>
+							setDraft((current) => ({ ...current, clearApiKey: event.target.checked })),
+					}),
+					t("clearApiKey"),
+				),
+				h(
 					"div",
 					{ style: { display: "flex", alignItems: "center", gap: "10px" } },
 					h(
@@ -225,7 +240,8 @@ window.__ModuleLoader__.load({
 				"field.maxTokens": "最大输出 tokens",
 				"hint.maxTokens": "正整数；开启思考时与推理共用这份预算",
 				"field.apiKey": "API Key",
-				"hint.apiKey": "留空保持不变（已存的密钥不会回显）",
+				"hint.apiKey": "留空保持不变（已存的密钥不会回显）；勾选下方可清除",
+				clearApiKey: "清除已保存的 API Key（勾选后保存即清空，忽略上方输入）",
 				save: "保存",
 				saving: "保存中…",
 				saved: "已保存，下一次 read_img 生效",
@@ -247,7 +263,8 @@ window.__ModuleLoader__.load({
 				"field.maxTokens": "Max output tokens",
 				"hint.maxTokens": "Positive integer; thinking shares this budget when enabled",
 				"field.apiKey": "API key",
-				"hint.apiKey": "Leave blank to keep the stored key — it is never sent back",
+				"hint.apiKey": "Leave blank to keep the stored key — it is never sent back; tick below to clear it",
+				clearApiKey: "Clear the stored API key (saving clears it; the box above is ignored)",
 				save: "Save",
 				saving: "Saving…",
 				saved: "Saved; applies to the next read_img call",

@@ -1,6 +1,6 @@
 {
   "name": "dsh-read-img",
-  "version": "0.1.7",
+  "version": "0.1.9",
   "private": true,
   "description": "One tool for DeepSeek Harness: read a local image file with an external OpenAI-compatible vision model. Its endpoint, model and budget are configured on the plugins page.",
   "type": "module",

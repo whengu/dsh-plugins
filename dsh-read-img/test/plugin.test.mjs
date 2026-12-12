@@ -75,11 +75,21 @@ test("normalizeConfig: fills defaults and keeps explicit values", () => {
 });
 
 test("normalizeConfig: rejects unusable numbers and blank required strings", () => {
-  assert.throws(() => normalizeConfig({ maxTokens: 0 }), /maxTokens 必须是正数/);
-  assert.throws(() => normalizeConfig({ timeoutMs: -1 }), /timeoutMs 必须是正数/);
-  assert.throws(() => normalizeConfig({ maxImageBytes: Number.NaN }), /maxImageBytes 必须是正数/);
+  assert.throws(() => normalizeConfig({ maxTokens: 0 }), /maxTokens 必须是 1–1000000 之间的整数/);
+  assert.throws(() => normalizeConfig({ timeoutMs: -1 }), /timeoutMs 必须是 1–1800000 之间的整数/);
+  assert.throws(() => normalizeConfig({ maxImageBytes: Number.NaN }), /maxImageBytes 必须是 1–100000000 之间的整数/);
   assert.throws(() => normalizeConfig({ model: "  " }), /model 不能为空/);
   assert.throws(() => normalizeConfig({ baseURL: "" }), /baseURL 不能为空/);
+});
+
+test("normalizeConfig: null means unset, fractions and absurd sizes are refused", () => {
+  const normalized = normalizeConfig({ model: null, maxTokens: null, baseURL: null });
+  assert.equal(normalized.model, DEFAULTS.model, "null must fall back to the default, not become the literal string \"null\"");
+  assert.equal(normalized.maxTokens, DEFAULTS.maxTokens);
+  assert.equal(normalized.baseURL, DEFAULTS.baseURL);
+  assert.throws(() => normalizeConfig({ maxTokens: 20.5 }), /maxTokens 必须是/);
+  assert.throws(() => normalizeConfig({ timeoutMs: 1e12 }), /timeoutMs 必须是/);
+  assert.throws(() => normalizeConfig({ maxImageBytes: 1e10 }), /maxImageBytes 必须是/);
 });
 
 test("apply: registers exactly one tool with the declared name and schema", () => {
@@ -205,7 +215,7 @@ test("reader: reads a file, appends the resolved path, and caches by content", a
   assert.equal(calls.length, 1, "second read must be served from cache");
 });
 
-test("reader: truncates an over-long question", async () => {
+test("reader: truncates an over-long question and says so in the sent text", async () => {
   const { impl, calls } = stubFetch();
   const read = createReader({
     getConfig: () => config(),
@@ -215,7 +225,24 @@ test("reader: truncates an over-long question", async () => {
   });
   await read({ path: "/a.png", question: "q".repeat(MAX_QUESTION_CHARS + 50) }, {});
   const sent = JSON.parse(calls[0].init.body).messages[0].content[0].text;
-  assert.equal(sent.length, MAX_QUESTION_CHARS);
+  assert.ok(sent.startsWith("q".repeat(MAX_QUESTION_CHARS)), "the head survives intact");
+  assert.match(sent, /已截断/, "the dropped tail must be announced, not silent");
+});
+
+test("reader: concurrent identical calls share one endpoint request", async () => {
+  const { impl, calls } = stubFetch();
+  const read = createReader({
+    getConfig: () => config(),
+    cache: new LruCache(4),
+    fetchImpl: impl,
+    readFileImpl: async () => ({ bytes: PNG, mime: "image/png" }),
+  });
+  const [a, b] = await Promise.all([
+    read({ path: "/a.png", question: "what?" }, {}),
+    read({ path: "/a.png", question: "what?" }, {}),
+  ]);
+  assert.equal(a, b);
+  assert.equal(calls.length, 1, "the second identical call must join the in-flight request, not pay for another");
 });
 
 test("reader: http(s) targets are passed through without reading a file", async () => {
