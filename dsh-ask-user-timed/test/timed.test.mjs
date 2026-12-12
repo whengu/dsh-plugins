@@ -28,10 +28,10 @@ function askExec() {
 function waitForAbort(exec) {
   return () => new Promise((_resolve, reject) => {
     if (exec.signal.aborted) {
-      reject(new Error('ASK_ABORTED'))
+      reject(exec.signal.reason ?? new Error('ASK_ABORTED'))
       return
     }
-    exec.signal.addEventListener('abort', () => reject(new Error('ASK_ABORTED')), { once: true })
+    exec.signal.addEventListener('abort', () => reject(exec.signal.reason ?? new Error('ASK_ABORTED')), { once: true })
   })
 }
 
@@ -102,7 +102,7 @@ test('propagates a caller cancellation instead of masking it as a timeout', asyn
   const pending = h.run(exec, waitForAbort(exec))
 
   upstream.abort()
-  await assert.rejects(pending, /ASK_ABORTED/)
+  await assert.rejects(pending, (error) => error?.name === 'AbortError')
 })
 
 test('a caller cancellation after the deadline does not change the outcome', async () => {
@@ -116,6 +116,26 @@ test('a caller cancellation after the deadline does not change the outcome', asy
 
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /用户没有回答这个问题/)
+})
+
+test('a non-abort failure after the deadline propagates as itself, not as a timeout', async () => {
+  const h = harness({ timeout: 1 })
+  const exec = askExec()
+  const pending = h.run(exec, () => new Promise((_resolve, reject) => {
+    exec.signal.addEventListener('abort', () => reject(new Error('wrapper exploded during cleanup')), { once: true })
+  }))
+  await assert.rejects(pending, /wrapper exploded during cleanup/)
+})
+
+test('a frozen exec rejects without reaching downstream and without hanging', async () => {
+  const h = harness()
+  const exec = Object.freeze(askExec())
+  let nextCalls = 0
+  await assert.rejects(
+    h.run(exec, async () => { nextCalls += 1; return {} }),
+    (error) => error instanceof TypeError,
+  )
+  assert.equal(nextCalls, 0, '信号替换失败就该停在门外，不许带着未替换的信号继续调下游')
 })
 
 test('rejects a nonsense timeout at mount time', () => {

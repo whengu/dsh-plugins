@@ -1,6 +1,6 @@
 {
   "name": "dsh-ask-user-timed",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Gives ask_user_question a bounded wait: when nobody answers in time, the wait is aborted, the question is withdrawn, and the model receives a configurable notice. Wraps the tools/execute waterfall, so no preset copy and no tool-schema copy.",
   "type": "module",

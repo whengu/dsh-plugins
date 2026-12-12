@@ -53,16 +53,20 @@ function withDeadline(upstream, timeoutMs) {
   // 只记一个布尔量的实现会在「取消恰好落在定时器已触发」的窗口里把取消报成超时。
   /** @type {'timeout' | 'cancel' | undefined} */
   let cause
+  /** @type {Error | undefined} */
+  let timeoutError
 
   const timer = setTimeout(() => {
     if (cause !== undefined) return
     cause = 'timeout'
-    controller.abort(new Error(CODE))
+    timeoutError = new Error(CODE)
+    controller.abort(timeoutError)
   }, timeoutMs)
 
   const forward = () => {
     if (cause !== undefined) return
     cause = 'cancel'
+    clearTimeout(timer)
     controller.abort(upstream.reason)
   }
   if (upstream.aborted) forward()
@@ -71,11 +75,25 @@ function withDeadline(upstream, timeoutMs) {
   return {
     signal: controller.signal,
     timedOut: () => cause === 'timeout',
+    timeoutError: () => timeoutError,
     dispose() {
       clearTimeout(timer)
       upstream.removeEventListener('abort', forward)
     },
   }
+}
+
+/**
+ * Is this downstream failure the deadline's own abort (possibly wrapped)?
+ * Only then may it become the timeout notice; any other failure after the
+ * deadline is a real failure and must surface as itself.
+ *
+ * @param {unknown} error
+ * @param {{ timeoutError: () => (Error | undefined) }} deadline
+ */
+function isDeadlineAbort(error, deadline) {
+  const own = deadline.timeoutError()
+  return error === own || error?.name === 'AbortError' || error?.cause === own
 }
 
 /**
@@ -148,21 +166,24 @@ export function apply(ctx, config = {}) {
     if (exec.name !== TOOL_NAME) return next()
 
     const upstream = exec.signal
-    const deadline = withDeadline(upstream, timeoutMs)
-    // waterfall 只允许改 `exec.signal`；registry 会在工具体执行前把它与调用方信号
-    // 重新融合，所以这里替换不会切断调用方自己的取消。
-    exec.signal = deadline.signal
-
+    let deadline
     try {
+      deadline = withDeadline(upstream, timeoutMs)
+      // waterfall 只允许改 `exec.signal`；registry 会在工具体执行前把它与调用方信号
+      // 重新融合，所以这里替换不会切断调用方自己的取消。
+      exec.signal = deadline.signal
       const result = await next()
       return deadline.timedOut() ? timeoutResult(template) : result
     } catch (error) {
-      // 期限到了之后的中止错误换成模型可读的结果；其他错误原样上抛。
-      if (deadline.timedOut()) return timeoutResult(template)
+      // 只有期限自己的中止才换成超时话术；期限之后冒出的其他失败（下游 wrapper
+      // 在清理阶段抛错也算）是真失败，原样上抛，不许伪装成「用户没回答」。
+      if (deadline?.timedOut() && isDeadlineAbort(error, deadline)) return timeoutResult(template)
       throw error
     } finally {
-      exec.signal = upstream
-      deadline.dispose()
+      if (deadline !== undefined) {
+        exec.signal = upstream
+        deadline.dispose()
+      }
     }
   })
 }

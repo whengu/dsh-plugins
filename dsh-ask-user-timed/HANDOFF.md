@@ -1,7 +1,7 @@
 # HANDOFF — dsh-ask-user-timed
 
-状态：0.1.1 已装入 `web` profile（tarball 拷贝安装，`fiberPhase: active`），运行时实测通过。
-日期：2026-12-06
+状态：0.1.2 已装入 `web` profile（tarball 拷贝安装，`fiberPhase: active`），运行时实测通过（0.1.1 沿用）。
+日期：2026-12-06（0.1.2 修订 2026-12-12）
 
 ## 现在是什么状态
 
@@ -14,8 +14,8 @@
 
 | 文件 | 哈希 |
 |---|---|
-| `dist/dsh-ask-user-timed-0.1.1.tgz` | `720B6C4E7BDA10A99DEE65C5577DD8CF6786A9C1765127853B45B7084AFE817C` |
-| `lib/index.js` | `3D99D880E155881CEA10B84FEB1C63C5D3E45B04E527FFB4530C5096E88167EE` |
+| `dist/dsh-ask-user-timed-0.1.2.tgz` | `098C2C2F5C597F3C11F575D2E8823DB203221F2AF38DEFF56804E5A8E246FEFD` |
+| `lib/index.js` | `9FC3A629576626A4EC90D60D0FBECCBB325CAA93105940A5422DB4BDFF250209` |
 | `cordis.patch.yml` | `C5E83E5A68A39EB3B9433F51627B2AE1F07F49D93AFED629F588E923F4727561` |
 
 ## 决策记录
@@ -27,13 +27,17 @@
 
 设计与评审档案在仓库 `docs/ask-user-timed/`。
 
+## 修订记录
+
+- **0.1.2（2026-12-12，质量审查跟进）**：超时后的 catch 收窄——只有期限自己的中止（错误对象本身、`AbortError` 名、或 `cause` 链命中）才换成超时话术，期限后冒出的其他失败原样上抛；信号替换与定时器创建移入 try，`exec` 异常时在门外拒绝且不泄漏定时器；上游取消时顺带清掉期限定时器不再等 finally。单测 12/12；未做真实提问探针（会向用户弹卡），靠单测覆盖。
+
 ## 验收清单（全部实测）
 
 - [x] 300 秒到期自动返回指定话术，turn 未挂死
 - [x] 插件在 Loader 中 `enabled: true`、`fiberPhase: active`
 - [x] 安装副本为 tarball 拷贝（`LinkType` 空），非链接源码
 - [x] profile 的 `dependencies` 与 `dsh.profile.bundles` 均已登记
-- [x] 单测 10/10：非目标工具零影响、回答透传、到期作废、话术无数字、自定义话术原样、取消不被伪装、到期后取消不改变结果、非法配置报错
+- [x] 单测 12/12：非目标工具零影响、回答透传、到期作废、话术无数字、自定义话术原样、取消不被伪装、到期后取消不改变结果、非法配置报错；0.1.2 起新增：期限后的非中止错误原样冒泡、exec 冻结时拒绝且不进下游
 - [ ] 客户端卡片撤下动画（需浏览器侧观察，未验证）
 
 ## 维护手册
