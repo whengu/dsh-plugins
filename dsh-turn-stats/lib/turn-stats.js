@@ -247,9 +247,30 @@ function count(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : void 0;
 }
 
-/** @returns {number} 0 for an absent or unusable bucket — it adds nothing to a sum. */
-function counted(value) {
-  return count(value) ?? 0;
+/**
+ * A turn/step identity number. Stricter than `count` on purpose: these values
+ * land in persisted state whose schema demands integers, so a fractional
+ * identity accepted here would make the next restore throw while opening the
+ * session. A non-integer identity is treated as absent instead.
+ * @param {unknown} value
+ * @returns {number | undefined}
+ */
+function stepNo(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : void 0;
+}
+
+/**
+ * One usage bucket, strictly: absent is a legitimate zero, a usable count is
+ * itself, and anything present-but-invalid rejects the whole call — the same
+ * treatment `outputTokens` already gets. Silently zeroing a corrupt bucket
+ * would distort the cache-hit figure while looking like data.
+ * @param {unknown} value
+ * @returns {number | null} `null` when the bucket is present but unusable.
+ */
+function bucket(value) {
+  if (value === undefined) return 0;
+  const n = count(value);
+  return n === void 0 ? null : n;
 }
 
 /**
@@ -260,7 +281,15 @@ function counted(value) {
  */
 function firstTokenOf(stream) {
   if (!Array.isArray(stream)) return null;
-  const time = assistantStreamFirstTokenTime(stream);
+  let time;
+  try {
+    time = assistantStreamFirstTokenTime(stream);
+  } catch {
+    // A stream shape the helper cannot walk must not take the fold (and with
+    // it the session's projection restore) down with it: no first token is
+    // recoverable from it, which is the same answer a clean miss gives.
+    return null;
+  }
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
 }
 
@@ -346,28 +375,36 @@ export function initialTurnStatsState() {
 export function applyTurnStatsEvent(state, event) {
   switch (event?.type) {
     case "step/start": {
-      const turn = count(event.data?.turn);
-      const step = count(event.data?.step);
+      const turn = stepNo(event.data?.turn);
+      const step = stepNo(event.data?.step);
       const time = count(event.time);
       // Without the whole identity there is nothing to match a settlement
       // against, and without a time the TTFT would be a guess.
       if (turn === void 0 || step === void 0 || time === void 0) return state;
+      // A repeated start for the step already open is not a new origin: keeping
+      // the first boundary (and any first token already seen under it) is what
+      // the latency question asks for. A start for a different step replaces.
+      const open = state.openStep;
+      if (open !== null && open.turn === turn && open.step === step) return state;
       return { ...state, openStep: { turn, step, startTime: time, firstTokenTime: null } };
     }
 
     case "assistant/attempt": {
       const open = state.openStep;
-      if (open === null || open.turn !== count(event.data?.turn) || open.step !== count(event.data?.step)) return state;
-      // The earliest token wins: a retried step opened its request once, and the
-      // host fold reads TTFT from that opening (projection.js:91-99).
-      if (open.firstTokenTime !== null) return state;
+      if (open === null || open.turn !== stepNo(event.data?.turn) || open.step !== stepNo(event.data?.step)) return state;
       const first = firstTokenOf(event.data?.stream);
       if (first === null) return state;
+      // The earliest token wins: a retried step opened its request once, and the
+      // host fold reads TTFT from that opening (projection.js:91-99). Arrival
+      // order is not time order under replay, so keep the smaller time rather
+      // than the first one to arrive.
+      if (open.firstTokenTime !== null && open.firstTokenTime <= first) return state;
       return { ...state, openStep: { ...open, firstTokenTime: first } };
     }
 
     case "assistant/message": {
-      const turn = count(event.data?.turn);
+      const turn = stepNo(event.data?.turn);
+      const step = stepNo(event.data?.step);
       const time = count(event.time);
       // Without a Turn this call cannot be attributed, and without an event time
       // the decode window would be a guess.
@@ -376,12 +413,16 @@ export function applyTurnStatsEvent(state, event) {
       const usage = event.data?.usage;
       const outputTokens = count(usage?.outputTokens);
       if (outputTokens === void 0) return state;
+      const cacheReadTokens = bucket(usage?.cacheReadTokens);
+      const inputTokens = bucket(usage?.inputTokens);
+      const cacheWriteTokens = bucket(usage?.cacheWriteTokens);
+      if (cacheReadTokens === null || inputTokens === null || cacheWriteTokens === null) return state;
 
       const open = state.openStep;
       // A step the fold never opened (window boundary, replay starting mid-step)
       // still has an honest decode window and honest buckets; only its TTFT has
       // no origin, and that one field goes null rather than being invented.
-      const matched = open !== null && open.turn === turn && open.step === count(event.data?.step);
+      const matched = open !== null && open.turn === turn && step !== void 0 && open.step === step;
       // Two different questions, so two different first tokens, and this split is
       // deliberate rather than a leftover:
       //   • the DECODE window runs from the settled attempt's own first token, so
@@ -394,36 +435,55 @@ export function applyTurnStatsEvent(state, event) {
       // backoff into a throughput figure; crediting the later one to the latency
       // would under-report a wait the reader actually sat through.
       const ownFirstToken = firstTokenOf(event.data?.stream);
-      // An untimed call has no honest rate, so it joins no window at all.
-      if (ownFirstToken === null) return state;
+      // An untimed call has no honest rate, so it joins no window at all. A
+      // settlement timestamped before its own first token is untimed in the
+      // same sense (clock skew between the two clocks being compared) — it is
+      // excluded rather than clamped to a flattering zero.
+      if (ownFirstToken === null || time < ownFirstToken) return state;
       const stepFirstToken = matched ? (open.firstTokenTime ?? ownFirstToken) : null;
 
       const call = {
         turn,
-        step: count(event.data?.step) ?? null,
-        decodeMs: Math.max(0, time - ownFirstToken),
+        step: step ?? null,
+        decodeMs: time - ownFirstToken,
         decodeTokens: outputTokens,
-        cacheReadTokens: counted(usage?.cacheReadTokens),
-        billedInputTokens: counted(usage?.inputTokens) + counted(usage?.cacheReadTokens) + counted(usage?.cacheWriteTokens),
-        ttftMs: stepFirstToken === null ? null : Math.max(0, stepFirstToken - open.startTime),
+        cacheReadTokens,
+        billedInputTokens: inputTokens + cacheReadTokens + cacheWriteTokens,
+        ttftMs: stepFirstToken === null || stepFirstToken < open.startTime ? null : stepFirstToken - open.startTime,
       };
       // One entry per settled call: a duplicate settlement for the same
       // (turn, step) replaces its earlier copy instead of being counted twice,
       // matching the host's "a defensive duplicate cannot accrue twice"
       // (projection.js:105-107). A call whose step is unknown cannot be
-      // recognised as a duplicate and is simply appended.
+      // recognised as a duplicate and is simply appended. The replacement
+      // inherits the earlier copy's TTFT when it has none of its own: the
+      // first settlement already consumed the open step, so without this the
+      // duplicate would silently downgrade a measured latency to unmeasured.
+      const replaced =
+        call.step === null
+          ? void 0
+          : state.recent.find((entry) => entry.turn === call.turn && entry.step === call.step);
+      if (replaced !== void 0 && call.ttftMs === null) call.ttftMs = replaced.ttftMs;
       const kept =
         call.step === null
           ? state.recent
           : state.recent.filter((entry) => !(entry.turn === call.turn && entry.step === call.step));
       const recent = [...kept, call].slice(-RECENT_WINDOW);
-      return { recent, published: publishWindow(recent), openStep: null };
+      // Only the settlement that matched the open step closes it; an
+      // unmatched settlement (late duplicate, mid-step replay boundary) must
+      // not wipe a step that is still open.
+      return { recent, published: publishWindow(recent), openStep: matched ? null : state.openStep };
     }
 
     case "step/end": {
       // The step has left the loop, completed or cancelled; a boundary kept past
-      // it could be matched by a later settlement of the same numbers.
-      if (state.openStep === null) return state;
+      // it could be matched by a later settlement of the same numbers. When the
+      // end event carries an identity, it only closes the step it names.
+      const open = state.openStep;
+      if (open === null) return state;
+      const endTurn = stepNo(event.data?.turn);
+      const endStep = stepNo(event.data?.step);
+      if ((endTurn !== void 0 && endTurn !== open.turn) || (endStep !== void 0 && endStep !== open.step)) return state;
       return { ...state, openStep: null };
     }
 

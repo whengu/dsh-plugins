@@ -297,12 +297,24 @@ test("a call whose stream carries no first token joins no window", () => {
   assert.deepEqual(turnStatsView(state), before);
 });
 
-test("time running backwards cannot subtract from the window", () => {
+test("time running backwards joins no window instead of clamping to a flattering zero", () => {
   let state = stepStart(initialTurnStatsState(), { time: 6000 });
   state = call(state, { first: 5000, message: 4000, usage: { outputTokens: 10 } });
+  assert.equal(
+    turnStatsView(state),
+    null,
+    "a settlement timestamped before its own first token has no honest rate; it is excluded, not clamped to 0ms with its tokens still counted",
+  );
+});
+
+test("a negative TTFT alone nulls the latency sample but keeps the call", () => {
+  let state = stepStart(initialTurnStatsState(), { time: 6000 });
+  state = attempt(state, { first: 5000 });
+  state = call(state, { first: 6500, message: 7000, usage: { outputTokens: 10 } });
   const view = turnStatsView(state);
-  assert.equal(view.decodeMs, 0);
-  assert.equal(view.ttftMs, 0, "a negative latency is clamped, not folded in as a credit");
+  assert.equal(view.count, 1);
+  assert.equal(view.decodeMs, 500);
+  assert.equal(view.ttftSteps, 0, "a first token before the step origin is unmeasured latency, not a zero");
 });
 
 test("a duplicate settlement for the same step replaces instead of double-counting", () => {
@@ -397,14 +409,22 @@ test("malformed log rows are ignored rather than folded into NaN", () => {
   for (const event of junk) folded = applyTurnStatsEvent(folded, event);
   assert.equal(turnStatsView(folded), null);
 
-  // A negative or non-finite *prompt* count behaves as absent on the cache side,
-  // while the call itself stays publishable: the numerator is still honest.
+  // A present-but-invalid prompt bucket rejects the call whole, exactly like a
+  // non-finite output count: zeroing it would publish a cache figure nobody
+  // measured. Absent buckets are still legitimate zeros and publish fine.
   const sloppy = call(initialTurnStatsState(), {
     first: 1000,
     message: 2000,
     usage: { inputTokens: -5, outputTokens: 42, cacheReadTokens: Number.POSITIVE_INFINITY },
   });
-  assert.deepEqual(displayed(turnStatsView(sloppy)), {
+  assert.equal(turnStatsView(sloppy), null, "present-but-invalid buckets reject the call, they do not silently become zero");
+
+  const absent = call(initialTurnStatsState(), {
+    first: 1000,
+    message: 2000,
+    usage: { outputTokens: 42 },
+  });
+  assert.deepEqual(displayed(turnStatsView(absent)), {
     count: 1,
     decodeMs: 1000,
     decodeTokens: 42,
@@ -413,6 +433,53 @@ test("malformed log rows are ignored rather than folded into NaN", () => {
     ttftMs: 0,
     ttftSteps: 0,
   });
+});
+
+test("fractional turn/step identities are treated as absent, never persisted", () => {
+  const initial = initialTurnStatsState();
+  const opened = applyTurnStatsEvent(initial, { type: "step/start", time: 1000, data: { turn: 1.5, step: 1 } });
+  assert.equal(opened, initial, "a fractional turn cannot open a step");
+  const settled = call(initial, { turn: 1.5, usage: { outputTokens: 10 } });
+  assert.equal(turnStatsView(settled), null, "a fractional turn cannot be attributed");
+});
+
+test("a duplicate settlement inherits the TTFT its predecessor measured", () => {
+  let state = stepStart(initialTurnStatsState(), { time: 1000 });
+  state = attempt(state, { first: 1500 });
+  state = call(state, { first: 2000, message: 9000, usage: { outputTokens: 10 } });
+  assert.equal(turnStatsView(state).ttftMs, 500);
+  state = call(state, { first: 2000, message: 9500, usage: { outputTokens: 10 } });
+  const view = turnStatsView(state);
+  assert.equal(view.count, 1);
+  assert.equal(view.ttftSteps, 1, "the duplicate must not downgrade a measured latency to unmeasured");
+  assert.equal(view.ttftMs, 500);
+});
+
+test("step/end only closes the step it names", () => {
+  let state = stepStart(initialTurnStatsState(), { turn: 1, step: 1, time: 1000 });
+  state = applyTurnStatsEvent(state, { type: "step/end", time: 1200, data: { turn: 1, step: 2 } });
+  assert.notEqual(state.openStep, null, "an end for step 2 must not close step 1");
+  state = attempt(state, { turn: 1, step: 1, first: 1500 });
+  state = call(state, { turn: 1, step: 1, first: 2000, message: 3000, usage: { outputTokens: 10 } });
+  assert.equal(turnStatsView(state).ttftMs, 500);
+});
+
+test("an unmatched settlement does not wipe the still-open step", () => {
+  let state = stepStart(initialTurnStatsState(), { turn: 1, step: 1, time: 1000 });
+  state = call(state, { turn: 1, step: 2, first: 500, message: 900, usage: { outputTokens: 10 } });
+  assert.notEqual(state.openStep, null, "step 2 settling must not clear step 1's boundary");
+  state = attempt(state, { turn: 1, step: 1, first: 1500 });
+  state = call(state, { turn: 1, step: 1, first: 2000, message: 3000, usage: { outputTokens: 10 } });
+  assert.equal(turnStatsView(state).ttftMs, 500);
+});
+
+test("an out-of-order attempt keeps the earliest first token, not the first to arrive", () => {
+  let state = stepStart(initialTurnStatsState(), { time: 1000 });
+  state = attempt(state, { first: 3000 });
+  state = attempt(state, { first: 2000 });
+  assert.equal(state.openStep.firstTokenTime, 2000);
+  state = attempt(state, { first: 2500 });
+  assert.equal(state.openStep.firstTokenTime, 2000);
 });
 
 test("folding a log twice yields the same figures (a restore re-fold, not a delta)", () => {

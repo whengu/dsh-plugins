@@ -145,12 +145,17 @@ window.__ModuleLoader__.load({
 		 * @param {string} name - icon name without the `dsw-icon-` prefix.
 		 * @returns {string | undefined} a symbol id present in this document.
 		 */
+		/** Resolved symbol ids, so a settled shape is not re-queried from the DOM on every render. Misses are not cached: the sprite may arrive late. */
+		const symbolIdCache = new Map();
+
 		function symbolIdOf(name) {
 			if (typeof document === "undefined") return void 0;
+			const cached = symbolIdCache.get(name);
+			if (cached !== void 0) return cached;
 			const preferred = `dsw-icon-${name}-regular`;
-			if (document.getElementById(preferred) !== null) return preferred;
-			const fallback = document.querySelector(`symbol[id^="dsw-icon-${name}-"]`);
-			return fallback?.id;
+			const found = document.getElementById(preferred) !== null ? preferred : document.querySelector(`symbol[id^="dsw-icon-${name}-"]`)?.id;
+			if (found !== void 0) symbolIdCache.set(name, found);
+			return found;
 		}
 
 		/**
@@ -215,6 +220,10 @@ window.__ModuleLoader__.load({
 		 * @returns {string | null} percentage text, or null when there was no prompt input.
 		 */
 		function formatCacheHitPercent(cacheReadTokens, promptTokens, decimalPlaces = 0) {
+			// A cache figure larger than the prompt it supposedly came from (or
+			// any non-finite input) has no honest percentage; the scaling loop
+			// below would never terminate on a negative gap, so refuse first.
+			if (!Number.isFinite(cacheReadTokens) || !Number.isFinite(promptTokens) || cacheReadTokens > promptTokens) return null;
 			if (promptTokens === 0) return null;
 			const missedInputTokens = promptTokens - cacheReadTokens;
 			if (missedInputTokens === 0) return "100";
@@ -277,6 +286,8 @@ window.__ModuleLoader__.load({
 		 * @param {{ stat: string, symbol?: string, first: string, second: string | null, text: string, onTrigger?: () => void, triggerRef?: any, expanded?: boolean, hintTitle?: string }} props
 		 */
 		function Pill({ stat, symbol, first, second, text, onTrigger, triggerRef, expanded, hintTitle }) {
+			const anchorRef = React.useRef(null);
+			const lastHover = React.useRef(null);
 			const glyph = symbol === void 0 ? null : h("svg", { "data-icon": symbol, "aria-hidden": "true" }, h("use", { href: `#${symbol}` }));
 			const label = h("span", { className: css.label }, first, second === null ? null : h("span", { className: css.sep, "aria-hidden": "true" }, "·"), second);
 			// Both variants measure on hover: the full reading is offered only when the
@@ -287,6 +298,11 @@ window.__ModuleLoader__.load({
 			const onHover = (event) => {
 				const pill = event.currentTarget.querySelector(`.${css.label}`);
 				if (pill === null) return;
+				// mouseover bubbles up from every child; without this guard each
+				// bubble re-measures layout for a reading that has not changed.
+				const last = lastHover.current;
+				if (last !== null && last.pill === pill && last.text === text) return;
+				lastHover.current = { pill, text };
 				if (pill.scrollWidth > pill.clientWidth) {
 					pill.setAttribute("title", onTrigger === void 0 ? text : `${text}｜${hintTitle}`);
 				} else if (onTrigger !== void 0) {
@@ -295,9 +311,16 @@ window.__ModuleLoader__.load({
 					pill.removeAttribute("title");
 				}
 			};
+			// A new reading invalidates the title measured for the previous one:
+			// a stale full reading must not survive on the label it no longer describes.
+			React.useEffect(() => {
+				anchorRef.current?.querySelector(`.${css.label}`)?.removeAttribute("title");
+				lastHover.current = null;
+			}, [text]);
 			return h(
 				"span",
 				{
+					ref: anchorRef,
 					className: css.anchor,
 					"data-composer-stat": stat,
 					onMouseOver: onHover,
@@ -473,24 +496,56 @@ window.__ModuleLoader__.load({
 			const triggerRef = React.useRef(null);
 			const panelRef = React.useRef(null);
 			const wasOpen = React.useRef(false);
+			const focusedForOpen = React.useRef(false);
 
 			React.useLayoutEffect(() => {
 				if (!open || !visible) {
 					setPos(null);
 					return void 0;
 				}
+				let rafId = 0;
+				let lastPos = null;
 				const place = () => {
 					const anchor = triggerRef.current;
 					const panel = panelRef.current;
 					if (anchor === null || panel === null) return;
-					// The hidden first paint already carries the final width, so this
-					// height is the height the panel will have once it is placed.
-					setPos(placePanel(anchor.getBoundingClientRect(), Math.ceil(panel.getBoundingClientRect().height), { width: window.innerWidth, height: window.innerHeight }));
+					// Measure at the width the panel will actually be placed at:
+					// on a narrow viewport that is narrower than the default, and
+					// the height is taller — measuring at the default width would
+					// understate it and flip the placement the wrong way.
+					const width = Math.min(PANEL_WIDTH, window.innerWidth - PANEL_MARGIN * 2);
+					panel.style.width = `${width}px`;
+					const height = Math.ceil(panel.getBoundingClientRect().height);
+					const next = placePanel(anchor.getBoundingClientRect(), height, { width: window.innerWidth, height: window.innerHeight });
+					if (
+						lastPos !== null &&
+						lastPos.left === next.left &&
+						lastPos.width === next.width &&
+						lastPos.maxHeight === next.maxHeight &&
+						lastPos.top === next.top &&
+						lastPos.bottom === next.bottom
+					) {
+						return;
+					}
+					lastPos = next;
+					setPos(next);
+				};
+				// Resize and scroll both move the anchor; coalesce bursts of either
+				// into one measurement per frame instead of one per event.
+				const schedulePlace = () => {
+					if (rafId !== 0) return;
+					rafId = requestAnimationFrame(() => {
+						rafId = 0;
+						place();
+					});
 				};
 				place();
-				window.addEventListener("resize", place);
+				window.addEventListener("resize", schedulePlace);
+				window.addEventListener("scroll", schedulePlace, { passive: true });
 				return () => {
-					window.removeEventListener("resize", place);
+					cancelAnimationFrame(rafId);
+					window.removeEventListener("resize", schedulePlace);
+					window.removeEventListener("scroll", schedulePlace);
 				};
 			}, [open, visible]);
 
@@ -532,9 +587,16 @@ window.__ModuleLoader__.load({
 				// A dialog that opens and leaves focus where it was makes the reader tab
 				// across the whole page to reach its first row; parking focus on the panel
 				// is the contract, and the trigger takes it back on close. The `wasOpen`
-				// guard keeps a first mount (open === false) from stealing focus.
-				if (open && pos !== null) panelRef.current?.focus?.();
-				else if (!open && wasOpen.current) triggerRef.current?.focus?.();
+				// guard keeps a first mount (open === false) from stealing focus, and
+				// `focusedForOpen` keeps later repositions from stealing it back from
+				// wherever the reader has since tabbed to.
+				if (open && pos !== null && !focusedForOpen.current) {
+					panelRef.current?.focus?.();
+					focusedForOpen.current = true;
+				} else if (!open && wasOpen.current) {
+					triggerRef.current?.focus?.();
+					focusedForOpen.current = false;
+				}
 				wasOpen.current = open;
 			}, [open, pos]);
 
