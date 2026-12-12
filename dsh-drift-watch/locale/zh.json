@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "纠偏看门狗",
+    "description": "旁路纠偏看门狗：插件不保存任何会话内容。每次检查只读取 Session.deriveMessages() 返回的整段当前会话（从会话头到当前），5 种角色、7 种内容块逐字渲染，不截断、不改写；唯一允许整条擦除的是工具输出（默认擦除，保留 callId 与 isError）。每累计 ≥30 次产出持久 assistant/message 的模型调用检查一次，只有判定为 drifting 时，才在同一轮下一个 agent/pre-step 追加一句固定文案的提醒。判定失败一律 fail-open：不插话，只记一行原因。"
+  }
+}

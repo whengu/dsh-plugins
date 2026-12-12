@@ -1,0 +1,56 @@
+{
+  "name": "dsh-drift-watch",
+  "version": "0.6.0",
+  "private": true,
+  "description": "A course-correction watchdog for long DeepSeek Harness sessions: every 30+ persisted assistant messages it hands the session's current full derived projection to a dedicated judge, which decides whether the main model is repeating the same kind of action without real progress. Only a drifting verdict appends one fixed, evidence-free reminder at the next agent step; there is no truncation, no inbox, and no session-log write.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5",
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "check": "node scripts/check.mjs && node --test --test-isolation=none test/render.test.mjs test/settings.test.mjs test/review.test.mjs test/client.test.mjs test/host.test.mjs",
+    "test": "node --test --test-isolation=none test/render.test.mjs test/settings.test.mjs test/review.test.mjs test/client.test.mjs test/host.test.mjs",
+    "pack": "pnpm pack --pack-destination dist"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "lib/digest.js",
+    "lib/render.js",
+    "lib/review.js",
+    "lib/settings.js",
+    "cordis.patch.yml",
+    "locale/en.json",
+    "locale/zh.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "license": "MIT"
+}

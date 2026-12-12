@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Course-correction watchdog",
+    "description": "Side-channel course-correction watchdog: it stores no session content. Each check reads the whole current session from Session.deriveMessages() (session head to now) and renders all five roles and seven block kinds verbatim — no truncation, no rewriting. Tool output is the only content that may be erased whole (default; callId and isError stay). It checks once per ≥30 model calls that produced a persisted assistant/message, and only on a drifting verdict appends one fixed reminder at the next agent/pre-step of the same turn. Every judge failure is fail-open: no reminder, one log line with the reason."
+  }
+}

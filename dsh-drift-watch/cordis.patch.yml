@@ -1,0 +1,13 @@
+# dsh-drift-watch — bundle patch
+#
+# 一个 entry：宿主半边（纠偏看门狗）+ 浏览器半边（插件页配置，`dsh.client`）。
+#
+# 行 id 必须是 `drift-watch`：浏览器半边按 `dsh-drift-watch#drift-watch` 注册配置页
+# （`plugins.row.config`），profile 的 `- id: drift-watch` + `config:` 也按这个 id
+# 覆盖本行配置（config 是整体替换，未写的键取插件默认值）。
+#
+# `model` 或 `baseURL` 为空时插件照常装载，但不会做纠偏检查（启动时警告一次）；
+# 在插件页填好后立即生效。`enabled: false` 才是完全不注册监听器。
+- insert:
+    - id: drift-watch
+      name: 'dsh-drift-watch'
