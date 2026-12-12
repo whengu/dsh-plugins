@@ -26,7 +26,7 @@
 | 生产验证 | 提醒真机记录见 README「生产验证记录」（那批记录是 0.1.x 的时代，判据仍适用） |
 | 静态评审 | 0.1.x：v1 FAIL → v2 PASS → v3 PASS（v3 覆盖可安装形态与 step 闩）。0.2.0：第一轮盲审**撤回**（设计前提被推翻，见 §8）；r4 盲审 **READY / 0 阻塞**，10 项 finding 全在文档层，已按其修订（F1 行号出处失效是作者失败） |
 | 源码版本 | 0.2.6：开关值只在代码 `SWITCHES`（`poll: false` / `wait: true`），**无 `Config`、无配置通道**；`cordis.patch.yml` 只描述行；文案一句话；派发不注入。打包与安装状态现查 `dist\` 与 `dsh plugin why` |
-| 自动化测试 | `pnpm check` 42 例全绿（提醒 29 + 中断 13）；变异验证提醒侧 5/5、中断侧 7/7 命中（§6）；r4 评审者另起 13 个变异体 **13/13 全杀**，覆盖面比自测宽。**跑测试要求本机装有 dsh**（取真 `defineTool` 与 `Schema`，首行会打印用了哪份安装） |
+| 自动化测试 | `pnpm check` 47 例全绿（提醒 33 + 中断 14）；变异验证提醒侧 5/5、中断侧 7/7 命中（§6）；r4 评审者另起 13 个变异体 **13/13 全杀**，覆盖面比自测宽。**跑测试要求本机装有 dsh**（取真 `defineTool`，首行会打印用了哪份安装） |
 | 待办 | 无未闭合项。下一版若动代码：重冻结 §3 哈希 → 定向复审改动面 → `pnpm pack`（不覆盖旧 tgz）→ 安装（走 `plugin_manager` 的 `remove_bundle` + `install_bundle`，见 §8 的 0.2.1 条目）→ 真机验收 |
 
 ## 3. 资产地图（哈希为 SHA256 前 16 位，交接时点快照）
@@ -37,16 +37,16 @@
 
 | 文件 | 哈希 | 说明 |
 |---|---|---|
-| `lib\index.js` | `63FDCA230A7443B7` | **唯一可执行代码**（字节数现查 `Get-Item lib\index.js`，本文不记，记了就滞后）；运行时依赖缩回 `node:crypto` + 宿主提供的 `@deepseek-ai/dsh-tools`（optional peer；解析机制见 README「宿主包怎么解析」一节，可用下面的检查脚本复核）。0.1.x 那三轮评审的对象是 `878A22AB18B45554`（7268 B）；0.2.0 加 `inject` 与 `interrupt_agent` 注册（用宿主的 `defineTool`）；0.2.3 收窄到只认 `list_agents` / `wait_agent` 并压短文案；0.2.4 加开关；**0.2.6 删 `Config` 与 schemastery 依赖，开关只剩 `SWITCHES`** |
+| `lib\index.js` | `DD25AD5B424E8B9D` | **唯一可执行代码**（字节数现查 `Get-Item lib\index.js`，本文不记，记了就滞后）；运行时依赖缩回 `node:crypto` + 宿主提供的 `@deepseek-ai/dsh-tools`（optional peer；解析机制见 README「宿主包怎么解析」一节，可用下面的检查脚本复核）。0.1.x 那三轮评审的对象是 `878A22AB18B45554`（7268 B）；0.2.0 加 `inject` 与 `interrupt_agent` 注册（用宿主的 `defineTool`）；0.2.3 收窄到只认 `list_agents` / `wait_agent` 并压短文案；0.2.4 加开关；**0.2.6 删 `Config` 与 schemastery 依赖，开关只剩 `SWITCHES`**；0.2.7 handler 前置防御 + latch 时间兜底 + block 跳过 + interrupt 复检信号 |
 | `cordis.patch.yml` | `A813DE7448235F72` | bundle patch（`- insert: [{id, name}]`），安装时由 dsh 自动登记。0.2.0–0.2.3 未改；0.2.4 曾带 `config: { poll: false, wait: true }`；**0.2.5 起恢复为纯行描述**，开关值只在 `lib/index.js` |
-| `package.json` | `47F795ECED74A631` | 含 `dsh.bundle.patch` 声明（必需，否则只装不加载）；`engines.dsh >=0.2.2-rc.5`（0.2.0 由 `>=0.2.1-rc.5` 收紧）；optional peer 与 dev 只剩 `@deepseek-ai/dsh-tools`（0.2.6 去掉 schemastery）；`check` / `test` 两个脚本。当前版本号现查文件，本文不抄 |
-| `test\reminder.test.mjs` | `F23DA0EFFAE7F85E` | 提醒侧 29 例（0.1.1 首建 25，0.1.2 加 wait 类到 32，0.2.3 删派发类与文本兜底后 24，0.2.4 加 5 例开关），`node:test` + `node:assert`，零第三方依赖；0.2.0 起经 `test/host-packages.mjs` 取宿主模块，桩 context 补 `tools` / `subagents`。**不在 `files` 内** |
-| `test\interrupt.test.mjs` | `10D4042FF3F1ACF1` | 0.2.0 新增：中断工具 13 例（形状与 `parameters.required`、注册失败不留监听器、两次服务调用与 authority 形状、缺参/错型/非对象全拒且服务零调用、服务侧失败冒泡）。**不在 `files` 内** |
+| `package.json` | `589AA78A55228A7A` | 含 `dsh.bundle.patch` 声明（必需，否则只装不加载）；`engines.dsh >=0.2.2-rc.5`（0.2.0 由 `>=0.2.1-rc.5` 收紧）；optional peer 与 dev 只剩 `@deepseek-ai/dsh-tools`（0.2.6 去掉 schemastery）；`check` / `test` 两个脚本。当前版本号现查文件，本文不抄 |
+| `test\reminder.test.mjs` | `7FC0CF74F645B0F0` | 提醒侧 33 例（0.1.1 首建 25，0.1.2 加 wait 类到 32，0.2.3 删派发类与文本兜底后 24，0.2.4 加 5 例开关，0.2.7 加 4 例漂移加固），`node:test` + `node:assert`，零第三方依赖；0.2.0 起经 `test/host-packages.mjs` 取宿主模块，桩 context 补 `tools` / `subagents`。**不在 `files` 内** |
+| `test\interrupt.test.mjs` | `BD53DC99A57E8341` | 0.2.0 新增：中断工具 14 例（形状与 `parameters.required`、注册失败不留监听器、两次服务调用与 authority 形状、缺参/错型/非对象全拒且服务零调用、服务侧失败冒泡、resolve 期间中止不发出 interrupt）。**不在 `files` 内** |
 | `test\host-packages.mjs` | `1BF31128DDD9DC97` | 定位本机 dsh 安装，把 `@deepseek-ai/dsh-tools` 别名到其中的入口，测试因此跑**真** `defineTool`；定位不到即失败并打印查找路径与 `DSH_HOST_DIR` 用法。0.2.4 曾一并别名 schemastery，0.2.6 删 `Config` 后回到只别名这一个包。与 `dsh-read-img` 的同名文件同一机制——**改一处要想到另一处**。**不在 `files` 内** |
 | `test\host-loader.mjs` | `B2E6F39CF019DB1F` | 上面那对别名用到的 resolver hook：只改这几个 bare specifier，其余解析原样交给 Node。**不在 `files` 内** |
 | `scripts\check-runtime-resolution.mjs` | 不适用（验证工具，不进包） | 装载前提检查：`node scripts\check-runtime-resolution.mjs <dsh 安装根>` 算出 runtime resolution 表，判 `@deepseek-ai/dsh-tools` / `@deepseek-ai/cordis` 是否 `scope=installation`。退出码 0 成立 / 1 前提破了 / 2 用法或环境错。**升级 dsh 后先跑它再谈安装**；判据细节见 README「宿主包怎么解析」 |
 | `PLAN-v0.2.0.md` | `CAF085CBCE8D012E` | 0.2.0 的规划、被否决方案与逐条出处；§3 三条前提的现状、§9 修订记录（含换实现与撤回一轮盲审的经过）。**不在 `files` 内** |
-| `README.md` | `9BA931F4EB4C4833` | 完整文档：机制表、开关、限制、边界、验证记录、故障排查 |
+| `README.md` | `D50FDA30B88405C5` | 完整文档：机制表、开关、限制、边界、验证记录、故障排查 |
 | `REVIEW-v1-FAIL.md` | `3585DB4BE0B3B6E1` | v1 评审：抓出静默 no-op（见 §5 教训一） |
 | `REVIEW-v2-PASS.md` | `5427BDCDC82CB02A` | v2 评审：端到端闭合；裁决出扇出重复注入问题 |
 | `REVIEW-v3-PASS.md` | `D948D1F8F435E1B9` | v3 评审：安装链路逐行核实 + step 闩 + 全回归 |
@@ -244,11 +244,13 @@ dsh plugin --profile web add ./dist/dsh-subagent-wait-reminder-0.1.1.tgz
 
 | 2026-12-11 | **0.2.6 去掉配置通道（不耦合 dsh 配置文件），装入 web profile 并真机验证** | 需求方：「不准耦合 dsh 的配置文件」。实现：删 `Config` 导出与 `@deepseek-ai/schemastery` 依赖（peer / dev 一并删），`apply()` 第二个参数降级为测试接缝；开关值只剩 `SWITCHES`（`poll: false` / `wait: true`），patch 与 profile 都覆盖不了。用例仍 42。打包 `dist\dsh-subagent-wait-reminder-0.2.6.tgz`（4 文件，24756 B），四个文件与源码逐字节一致；安装 `remove_bundle` → `install_bundle`，`why` = 0.2.6。**真机验证（未重启 Host，同一 step 同时发三个调用）**：`list_agents` → 无提醒（`poll: false`）；`wait_agent(timeout_ms: 10000)` → 下一次请求只收到**一条** `<system-reminder>`「不要反复调用 wait_agent，完成通知会自动送达。」（`wait: true`）；`interrupt_agent(__probe_no_such_agent__)` → 返回渲染文本（插件激活）。**同一步只出现一条提醒**，按动作分别门控在无配置通道下依然成立 |
 
+| 2026-12-12 | **0.2.7 宿主形状漂移加固，装入 web profile 并真机验证** | 质量审查跟进。改动：handler 在 `next()` 之前不再因 `exec`/`result`/pre-step payload 为空抛错；下游 `block` 不注入也不占闩；latch 加 10 分钟时间兜底（pre-step 清除对不上身份时不再终身静默）；`interrupt_agent` 在 resolve 后复检信号。用例 42 → 47。打包 `dist\dsh-subagent-wait-reminder-0.2.7.tgz`，`lib/index.js` = `DD25AD5B424E8B9D`，安装副本与源码逐字节一致。**真机验证（未重启 Host）**：同一 step 内 `list_agents` 无提醒、`wait_agent(10000)` 后收到一条提醒、`interrupt_agent` 探测正常 |
+
 ## 9. 接手验收清单（接手者照此自证接手完成）
 
 - [ ] 装好后跑探测调用：新会话里 `interrupt_agent({agent:"__probe_no_such_agent__"})` 应返回 `accepted: true`（未装时实测是 `unknown tool`，那是本机 0.1.2 的基线）；工具目录无法从 session 投影缓存里核，别再走那条路。
 - [ ] 通读 README「机制」表与本文 §5，能复述 v1 FAIL 的类型级根因。
-- [ ] `pnpm check` 通过（37 例全绿：提醒 24 + 中断 13，**本机需装有 dsh**）；源码 `lib/index.js` 哈希与 §3 资产表一致。
+- [ ] `pnpm check` 通过（47 例全绿：提醒 33 + 中断 14，**本机需装有 dsh**）；源码 `lib/index.js` 哈希与 §3 资产表一致。
 - [ ] `dsh plugin --profile web why dsh-subagent-wait-reminder` 有记录。
 - [ ] 调一次 `list_agents`（或 `wait_agent`），亲眼确认两句话的提醒出现在下一次请求、同一步重复调用不重复注入；**派发 `subagent` 后不应出现提醒**（0.2.3 起的刻意行为）。
 - [ ] 知道升级、回滚、卸载各用哪条命令（§6）。

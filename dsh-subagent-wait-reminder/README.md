@@ -236,6 +236,7 @@ dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 
 
 ## 版本
 
+- 0.2.7 — **宿主形状漂移加固**（质量审查跟进）：两个 handler 在调 `next()` 之前不再因 `exec`/`result`/pre-step payload 为空而抛错挡住整条链；下游返回 `block` 时不注入提醒也不占闩；latch 的清除仍以 pre-step 为主、另加 10 分钟时间兜底（宿主哪天换了 agent 身份语义也不会终身静默）；`interrupt_agent` 在 resolve 后复检调用方信号，已中止就不发出迟到的中断。用例 42 → 47。
 - 0.2.6 — **彻底去掉配置通道**。删除 `Config` 导出与 `@deepseek-ai/schemastery` 依赖（peer / dev 一并去掉），`apply()` 的第二个参数降级为测试接缝（生产路径上 cordis 没有 schema 可校验，也就传不进值）。开关值只剩 `SWITCHES`（`poll: false`, `wait: true`），改值必须改代码发版，任何 patch 或配置文件都无法覆盖。行为不变，用例仍 42。
 - 0.2.5 — **开关值从 bundle patch 移进代码**。`DEFAULTS`（`poll: false`, `wait: true`）成为唯一事实源：`Config` 的默认值由它派生，`apply(ctx, config)` 缺 key 时也回落到它，`cordis.patch.yml` 恢复成纯行描述（不再带 `config`）。行为不变——`poll` 关、`wait` 开。用例仍 42。
 - 0.2.4 — **加两个开关 + 文案压成一句话**。`Config` 新增 `poll` / `wait` 两个布尔（默认 `true`），`apply(ctx, config)` 按开关决定注不注入；随包 `cordis.patch.yml` 把 `poll` 置 `false`（用户要求先关掉 `list_agents` 那条），`wait` 保持 `true`。文案压成一句：查看 = `不要反复查询子智能体状态，完成通知会自动送达；要中止就用 interrupt_agent。`，等待 = `不要反复调用 wait_agent，完成通知会自动送达。`；删掉「有独立工作就继续做；没有就结束本轮」（用户裁定多此一举）。指向 `interrupt_agent` 的那句从派发提醒移进查看提醒。用例 37 → 42（新增 5 例开关行为）。

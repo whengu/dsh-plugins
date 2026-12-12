@@ -514,15 +514,18 @@ test("decision shape: existing downstream contexts are kept after the reminder",
   );
 });
 
-test("decision shape: a non-accept downstream decision keeps its variant and fields", async () => {
+test("decision shape: a blocked downstream decision passes through untouched and spends no latch", async () => {
   const p = mount();
   const feedback = [{ type: "text", text: "blocked by policy" }];
   const downstream = { kind: "block", feedback };
 
   const { decision } = await p.run(exec("list_agents"), okText("sub-1: running"), downstream);
-  assert.equal(decision.kind, "block", "不得把 block 决策改写成 accept");
+  assert.equal(decision, downstream, "block 决策必须原样返回（同一引用，不注入、不改写）");
   assert.deepEqual(decision.feedback, feedback, "block 变体的 feedback 必须保留");
-  assert.equal(injected(decision).length, 1);
+  assert.deepEqual(injected(decision), [], "被下游拦掉的调用不值得一条提醒");
+
+  const retry = await p.run(exec("list_agents"), okText("sub-1: running"));
+  assert.equal(injected(retry.decision).length, 1, "被 block 的那次不得占用本步的闩，紧接着的正常调用仍须提醒");
 });
 
 test("pre-step: the runtime decision is passed through unchanged", async () => {
@@ -530,6 +533,55 @@ test("pre-step: the runtime decision is passed through unchanged", async () => {
   const { decision, nextCalls, entered } = await p.beginStep(AGENT_A);
   assert.equal(nextCalls, 1, "pre-step 必须调用一次 next()");
   assert.equal(decision, entered, "必须原样返回运行时决策，否则整个 agent loop 的入口被改写");
+});
+
+// --- host-shape drift hardening (0.2.7) -----------------------------------
+
+test("drift: a null exec reaches next() instead of throwing before it", async () => {
+  const p = mount();
+  const { decision, nextCalls } = await p.run(null, okText("irrelevant"));
+  assert.equal(nextCalls, 1, "契约外形状不得在 next() 之前抛错，否则整条瀑布被吞");
+  assert.equal(decision.kind, "accept");
+});
+
+test("drift: a null result on a watched call does not throw", async () => {
+  const p = mount();
+  const { decision, nextCalls } = await p.run(exec("wait_agent"), null);
+  assert.equal(nextCalls, 1);
+  assert.equal(decision.kind, "accept");
+});
+
+test("drift: a null pre-step payload still reaches next()", async () => {
+  const ctx = createContext();
+  apply(ctx, BOTH_ON);
+  const preStep = ctx.listenerOf(PRE_STEP);
+  let nextCalls = 0;
+  const entered = { kind: "enter", messages: [] };
+  const decision = await preStep(null, () => {
+    nextCalls += 1;
+    return Promise.resolve(entered);
+  });
+  assert.equal(nextCalls, 1, "payload 为空时解构不得抛错在 next() 之前");
+  assert.equal(decision, entered);
+});
+
+test("latch expiry: without a pre-step clear, the timestamp ceiling re-arms after 10 minutes", async () => {
+  const p = mount();
+  const first = await p.run(exec("list_agents"), okText("sub-1: running"));
+  assert.equal(injected(first.decision).length, 1);
+
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + 11 * 60 * 1000;
+    const later = await p.run(exec("list_agents"), okText("sub-1: running"));
+    assert.equal(
+      injected(later.decision).length,
+      1,
+      "宿主若不再给两侧同一 agent 身份，闩靠时间兜底在上限后重新提醒，而不是终身静默",
+    );
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 // --- per-action switches -------------------------------------------------

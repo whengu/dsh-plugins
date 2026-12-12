@@ -216,9 +216,9 @@ function reminderMessage(action) {
  * @returns 'poll' | 'wait' | null.
  */
 function classify(exec, result) {
-  if (result.isError === true) return null
-  if (POLL_TOOLS.has(exec.name)) return 'poll'
-  if (WAIT_TOOLS.has(exec.name)) return 'wait'
+  if (result?.isError === true) return null
+  if (POLL_TOOLS.has(exec?.name)) return 'poll'
+  if (WAIT_TOOLS.has(exec?.name)) return 'wait'
   return null
 }
 
@@ -265,6 +265,9 @@ function registerInterruptTool(ctx) {
         throw new Error(`${INTERRUPT_TOOL} requires a calling agent (exec.agent was undefined)`)
       }
       const targetId = await ctx.subagents.resolveName(caller, args.agent, exec.signal)
+      // The caller may have been stopped while resolving; sending the interrupt
+      // anyway would act on a turn that is already gone.
+      if (exec.signal?.aborted) throw exec.signal.reason ?? new Error(`${INTERRUPT_TOOL} aborted before dispatch`)
       ctx.subagents.interrupt(targetId, { kind: 'ancestor', agent: caller })
       return { accepted: true }
     },
@@ -300,23 +303,39 @@ export function apply(ctx, switches = SWITCHES) {
     wait: (switches?.wait ?? SWITCHES.wait) === true,
   }
 
-  /** Action kinds already announced for an agent within its current step. */
+  /**
+   * Action kinds already announced for an agent within its current step, each
+   * with a timestamp. The pre-step clear below is the normal expiry; the
+   * timestamp is only a fallback ceiling. If a future host stops handing the
+   * same agent object to both sides, the clear would silently never match and
+   * reminders would stop forever — the ceiling turns that into "remind again
+   * after a while" instead. Ten minutes is far longer than any single step, so
+   * in practice only the pre-step path ever fires.
+   * @type {WeakMap<object, Map<string, number>>}
+   */
   const latched = new WeakMap()
+  const LATCH_TTL_MS = 10 * 60 * 1000
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
-    const action = exec.agent === void 0 ? null : classify(exec, result)
+    const action = exec?.agent === void 0 ? null : classify(exec, result)
     const downstream = await next()
     // Switched off means no reminder at all — not a reminder deferred to the
     // next step, and not a latched entry that would suppress a later one.
     if (action === null || !enabled[action]) return downstream
+    // A downstream block rejects this call after the fact; reminding about a
+    // call that will not stand both confuses and spends the latch.
+    if (downstream?.kind === 'block') return downstream
     const agent = exec.agent
+    if (agent === null || (typeof agent !== 'object' && typeof agent !== 'function')) return downstream
     let held = latched.get(agent)
     if (held === void 0) {
-      held = new Set()
+      held = new Map()
       latched.set(agent, held)
     }
-    if (held.has(action)) return downstream
-    held.add(action)
+    const now = Date.now()
+    const announcedAt = held.get(action)
+    if (announcedAt !== undefined && now - announcedAt < LATCH_TTL_MS) return downstream
+    held.set(action, now)
     return {
       ...downstream,
       additionalContexts: [reminderMessage(action), ...downstream.additionalContexts ?? []],
@@ -324,8 +343,8 @@ export function apply(ctx, switches = SWITCHES) {
   })
 
   // Each step boundary begins a fresh step: allow one reminder per action again.
-  ctx.on('agent/pre-step', ({ agent }, next) => {
-    latched.delete(agent)
+  ctx.on('agent/pre-step', (payload, next) => {
+    latched.delete(payload?.agent)
     return next()
   })
 }

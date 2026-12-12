@@ -176,6 +176,25 @@ test("一次调用：解析名字后以 ancestor 身份中断，返回 accepted"
   }, "鉴权声明必须是 ancestor + 调用方本身，由服务判定");
 });
 
+test("调用方在 resolve 期间被中止：不再发出 interrupt，原样抛出中止原因", async () => {
+  const signal = { aborted: false, reason: undefined };
+  const stopped = new Error("caller stopped");
+  const ctx = createContext({
+    resolveName: () => {
+      signal.aborted = true;
+      signal.reason = stopped;
+      return "session-of-reviewer";
+    },
+  });
+  apply(ctx);
+  await assert.rejects(
+    ctx.tool().execute({ agent: "reviewer" }, { agent: { id: "a" }, signal }),
+    (error) => error === stopped,
+    "resolve 之后、interrupt 之前复检 signal：已中止就不发出迟到的中断",
+  );
+  assert.equal(ctx.calls.interrupt.length, 0, "调用方已停，本轮不该再把 interrupt 发出去");
+});
+
 test("render 文案带出目标名", () => {
   const ctx = createContext();
   apply(ctx);

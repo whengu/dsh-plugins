@@ -1,6 +1,6 @@
 {
   "name": "dsh-subagent-wait-reminder",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "Registers the interrupt_agent tool that dsh turned off by default, and injects a short system-reminder after a subagent status check or a wait_agent call: the completion notice arrives by itself, so keep working or end the turn. The status-check reminder also points at interrupt_agent.",
   "type": "module",
