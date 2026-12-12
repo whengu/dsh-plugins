@@ -4,6 +4,8 @@
 
 ## 状态快照（2026-12-05）
 
+> **附记（2026-12-12 用户确认）**：本插件是**另一台机器**在用的，本机不装、不用；本机四个 profile 无登记、`dist/` 无包都是正常状态，不是下线或误删。下方测试数字是本机原生 Windows 复跑的，不代表其使用机环境，不以此判好坏；本机也不跑它的门禁（仓库 `check-all` 对本包报 FAIL 属预期噪音，本机不追）。
+
 - 版本 **1.0.2**，纯 Host 半边（无 `lib/client.js`，入口根目录 `index.js`）。
 - `web` profile 以 **tarball 拷贝**装入（同日把 11-29 的违规 `link:` 安装修正掉）。
 - 线上行为：每 5 分钟发布 live 会话并触发 `/data/bin/agent-browser-tab-sweeper`；`session/disposed` 立即触发。sweeper 侧策略（TTL、绑定保护、fail-closed）不归本插件，见 sweeper 仓库与 `notes/ops/browser-lab-143.md`。

@@ -24,7 +24,8 @@
     "node": ">=24.9.0"
   },
   "scripts": {
-    "test": "node --test"
+    "check": "node --check index.js && node --test test/index.test.js",
+    "test": "node --test test/index.test.js"
   },
   "dsh": {
     "bundle": {
