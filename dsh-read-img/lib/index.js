@@ -6,9 +6,10 @@
  * is handed an image path, this tool is how it learns what the picture
  * contains. No prompt rewriting, no message rewriting, no bridge, no UI.
  *
- * The single opt-out exception is the tool hider (`hideTools`): it drops names
- * this deployment cannot use from the request's tool declarations and refuses
- * them if called. It fails open and is disabled by an empty list.
+ * The single opt-out exception is the tool gate (`hideTools`): it refuses
+ * named tools at execution time when the current route cannot use them
+ * (capability-scoped; declarations are left alone — the host owns those).
+ * It fails open on unexpected shapes and is disabled by an empty list.
  */
 
 import { createHash } from "node:crypto";
@@ -80,7 +81,7 @@ export const Config = z.object({
    * budget (and can return empty content when maxTokens runs out).
    */
   thinking: z.boolean().default(DEFAULTS.thinking),
-  /** Tool names kept out of the model's declarations and refused if called. */
+  /** Tool names refused at execution when the current route lacks the capability (declarations are not filtered). */
   hideTools: z.array(z.string()).default(DEFAULTS.hideTools),
   /** Instruction used when the caller supplies no question. */
   prompt: z.string().default(DEFAULTS.prompt),

@@ -1,17 +1,47 @@
 /**
- * Keep tools this deployment cannot use out of the model's view.
+ * Execution-time capability gate for tools this deployment cannot use
+ * everywhere (`read_image` — the host's native image reader).
  *
- * Why: `read_image` ships with the host (`dsh-tool-fs`), always registers, and
- * only refuses at execution time — on a text-only route it hands back an image
- * block that the request projection replaces with
- * `[image omitted because this model accepts text only; …]`. The model sees a
- * plausible tool, calls it, and burns a turn on a placeholder. Filtering the
- * declaration stops that at the source; the pre-execute guard turns a call that
- * still happens (history, hallucination) into a redirect instead of a dead end.
+ * Why: `read_image` ships with the host (`dsh-tool-fs`), always registers,
+ * and the chat model may call it on any route. On a text-only route its
+ * result can never be seen by the model, so the call is wasted. The host's
+ * own tool already refuses there (`assertImageCapableRoute`); this guard
+ * refuses earlier — before any filesystem or attachment work — and turns
+ * the refusal into a redirect to this plugin's `read_img` tool instead of
+ * a dead-end "switch models" error.
  *
- * Failure policy: fail open. Every path is wrapped, and anything unexpected
- * returns `next()` — a hider that cannot understand the request must never
- * break the request.
+ * Capability-scoped by design (INCIDENT-2026-12-12): the deny applies only
+ * when the current route is *known* to lack image input. A route whose
+ * model accepts images keeps `read_image` fully available, because there
+ * the tool works natively and denying it only loses a turn to `read_img`.
+ * Capability means the llm service's `resolveModelInfo` reports an
+ * `inputModalities` list: containing `"image"` allows, a defined list
+ * without it denies as text-only, and anything else (no provider/model at
+ * hand, no modality list, lookup failure, timeout) denies as *unknown* —
+ * fail-closed, but with a distinct reason and a warn log so the two states
+ * stay distinguishable in the field.
+ *
+ * No declaration filtering, deliberately: on the dialogue path the request
+ * options are deep-frozen before the `llm/stream` waterfall sees them, the
+ * system-prompt assembly restores provider-owned declarations after its
+ * waterfall, and `toolUpdate` routes rebuild declarations from history.
+ * Every declaration-layer seam is closed (see
+ * docs/read-img/DESIGN-2026-12-13-capability-hide.md v3 §2/§3.4); the
+ * execution guard is the one reliable decision point.
+ *
+ * No cross-call caching, deliberately: profile modality changes take
+ * effect in-process without any invalidation event reaching this plugin
+ * (`llm/adapters-updated` covers registration changes only). A cached
+ * "text-only" would then deny a since-enabled route forever, which is the
+ * original incident's second failure mode. Each guarded call queries
+ * afresh; concurrent same-route calls share one in-flight lookup.
+ *
+ * Failure policy: fail open on unexpected shapes, closed on capability.
+ * Every path is wrapped; unexpected errors return `next()` (once — the
+ * waterfall's `next` is single-use, so a failure after `next()` ran is
+ * rethrown rather than calling it twice) — a guard that cannot understand
+ * the execution must never break the step, but an unresolvable route must
+ * not silently pass a tool whose result the model cannot see.
  */
 
 /** Name list → Set, for callers that prune repeatedly. */
@@ -19,57 +49,179 @@ export function hiddenSet(names) {
   return new Set((names ?? []).filter((name) => typeof name === "string" && name.length > 0));
 }
 
-/**
- * Drop hidden tools from a declaration list.
- * @param {readonly {name?: unknown}[] | undefined} tools
- * @param {Set<string>} hidden
- * @returns {readonly {name?: unknown}[] | undefined} the same array when nothing matched.
- */
-export function filterTools(tools, hidden) {
-  if (!Array.isArray(tools) || hidden.size === 0) return tools;
-  if (!tools.some((tool) => hidden.has(tool?.name))) return tools;
-  return tools.filter((tool) => !hidden.has(tool?.name));
-}
+/** Default budget for one capability lookup before the guard decides "unknown". */
+export const DEFAULT_CAPABILITY_TIMEOUT_MS = 10_000;
 
 /**
- * Install the request filter and the execution guard.
- * @param {any} ctx - cordis context carrying `llm` and `tools`.
+ * Install the execution guard.
+ * @param {any} ctx - cordis context carrying `llm` (and optionally `logger`).
  * @param {() => { hideTools: string[] }} getConfig
+ * @param {{ capabilityTimeoutMs?: number }} [opts] - test seam for the lookup budget.
  */
-export function installToolHider(ctx, getConfig) {
-  ctx.on("llm/stream", (options, next) => {
-    try {
-      const hidden = hiddenSet(getConfig().hideTools);
-      if (hidden.size === 0) return next();
-      const tools = filterTools(options?.tools, hidden);
-      if (tools === options?.tools) return next();
-      // Single pass: prune in place and continue the same waterfall.
-      // Re-entering `ctx.llm.stream()` would discard the host's prepared call
-      // (its adapter-generation binding included) and make every listener
-      // ahead of this one run twice on every request. Listeners ahead of the
-      // hider therefore see the unpruned list — they are observers; the
-      // terminal request receives the pruned one, and the pre-execute guard
-      // below still refuses an actual call.
-      if (options !== null && typeof options === "object") options.tools = tools;
-      return next();
-    } catch {
-      return next();
-    }
-  });
+export function installToolHider(ctx, getConfig, opts = {}) {
+  const timeoutMs =
+    Number.isFinite(opts?.capabilityTimeoutMs) && opts.capabilityTimeoutMs > 0
+      ? opts.capabilityTimeoutMs
+      : DEFAULT_CAPABILITY_TIMEOUT_MS;
 
-  ctx.on("tools/pre-execute", (exec, next) => {
+  /**
+   * In-flight capability lookups, deduplicated by route. An entry lives
+   * only until its lookup settles (or times out); nothing is cached across
+   * calls — see the module header for why.
+   * @type {Map<string, Promise<"capable" | "text-only" | "unknown">>}
+   */
+  const pending = new Map();
+
+  /** @param {() => unknown} fn */
+  function safe(fn) {
+    try {
+      return fn();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The provider/model an execution belongs to, tried in order until one
+   * yields non-empty strings on both fields:
+   *   1. `agent.session.requestHeader().config` — the route of the request
+   *      that issued this call; the same first key the host's own
+   *      `read_image` gate uses, so both agree whenever it resolves.
+   *   2. `agent.model.current()` — pending ?? lastUsed; the route the
+   *      tool result will be consumed by. Only consulted when (1) misses.
+   *   3. `agent.options` — pre-first-request fallback.
+   * All shapes are host-internal, so every read is defended and an
+   * unrecognized shape yields "unknown" (deny), never a throw.
+   * @param {any} agent
+   * @returns {{ provider?: unknown, model?: unknown }}
+   */
+  function modelOfAgent(agent) {
+    if (agent === null || typeof agent !== "object") return {};
+    const candidates = [
+      () => safe(() => agent.session?.requestHeader?.()?.config),
+      () => safe(() => agent.model?.current?.()),
+      () => safe(() => agent.options),
+    ];
+    for (const read of candidates) {
+      const candidate = read();
+      if (
+        typeof candidate?.provider === "string" &&
+        candidate.provider !== "" &&
+        typeof candidate?.model === "string" &&
+        candidate.model !== ""
+      ) {
+        return candidate;
+      }
+    }
+    return {};
+  }
+
+  /**
+   * One capability lookup for an exact route, race-bounded by `timeoutMs`.
+   * The host only passes the signal through to the adapter (which may
+   * ignore it), so the bound is enforced here: on timeout the outcome is
+   * "unknown", the pending entry is dropped, and a late settle is ignored.
+   * Concurrent callers for the same route join the same lookup.
+   * @param {string} provider
+   * @param {string} model
+   * @param {AbortSignal | undefined} execSignal
+   * @returns {Promise<"capable" | "text-only" | "unknown">}
+   */
+  function queryCapability(provider, model, execSignal) {
+    const key = `${provider}\u0000${model}`;
+    const inFlight = pending.get(key);
+    if (inFlight !== undefined) return inFlight;
+
+    const underlying = (async () => {
+      try {
+        const llm = ctx.llm ?? ctx.get?.("llm");
+        const timeoutSignal =
+          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? AbortSignal.timeout(timeoutMs)
+            : undefined;
+        const signal =
+          execSignal !== undefined && timeoutSignal !== undefined && typeof AbortSignal.any === "function"
+            ? AbortSignal.any([execSignal, timeoutSignal])
+            : (execSignal ?? timeoutSignal);
+        const info = await llm?.resolveModelInfo?.(provider, model, signal);
+        if (!Array.isArray(info?.inputModalities)) return "unknown";
+        return info.inputModalities.includes("image") ? "capable" : "text-only";
+      } catch {
+        return "unknown";
+      }
+    })();
+    // The race below abandons this promise on timeout; a late rejection
+    // must not surface as unhandled. (The async body already converts
+    // failures to "unknown", this is belt-and-braces for exotic doubles.)
+    underlying.catch(() => {});
+
+    let timer;
+    const timeoutOutcome = new Promise((resolve) => {
+      timer = setTimeout(() => resolve("unknown"), timeoutMs);
+    });
+    const raced = Promise.race([underlying, timeoutOutcome]).then((outcome) => {
+      clearTimeout(timer);
+      if (pending.get(key) === raced) pending.delete(key);
+      return outcome;
+    });
+    pending.set(key, raced);
+    return raced;
+  }
+
+  ctx.on("tools/pre-execute", async (exec, next) => {
+    let nextCalled = false;
+    const callNext = () => {
+      nextCalled = true;
+      return next();
+    };
     try {
       const name = exec?.name;
-      if (typeof name !== "string") return next();
-      if (!hiddenSet(getConfig().hideTools).has(name)) return next();
+      if (typeof name !== "string") return callNext();
+      if (!hiddenSet(getConfig().hideTools).has(name)) return callNext();
+
+      const warnUnknown = (detail) => {
+        safe(() => ctx.logger?.warn(`read-img hide-tools: ${detail}`));
+      };
+
+      const { provider, model } = modelOfAgent(exec?.agent);
+      if (typeof provider !== "string" || typeof model !== "string") {
+        warnUnknown(
+          `denying "${name}": current model route could not be determined from the agent surface (capability unknown)`,
+        );
+        return {
+          kind: "deny",
+          reason:
+            `${name} is hidden in this deployment: the current model's image capability could not be determined, ` +
+            "so this tool only returns a placeholder. Use read_img with the image's path instead.",
+        };
+      }
+
+      const outcome = await queryCapability(provider, model, exec?.signal);
+      if (outcome === "capable") return callNext();
+      if (outcome === "unknown") {
+        warnUnknown(
+          `denying "${name}": image capability of ${provider}/${model} could not be determined (lookup failed, timed out, or reported no modalities)`,
+        );
+        return {
+          kind: "deny",
+          reason:
+            `${name} is hidden in this deployment: the current model's image capability could not be determined, ` +
+            "so this tool only returns a placeholder. Use read_img with the image's path instead.",
+        };
+      }
+      // "text-only": the route is known to lack image input.
       return {
         kind: "deny",
         reason:
           `${name} is hidden in this deployment: the chat model cannot accept image input, so this tool only returns a placeholder. ` +
           "Use read_img with the image's path instead.",
       };
-    } catch {
-      return next();
+    } catch (error) {
+      // Fail open on unexpected shapes — but `next` is single-use: if it
+      // already ran, a downstream failure is propagating through us and
+      // must not trigger a second call.
+      if (!nextCalled) return callNext();
+      throw error;
     }
   });
 }

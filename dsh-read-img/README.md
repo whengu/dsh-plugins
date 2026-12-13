@@ -1,8 +1,8 @@
 # dsh-read-img
 
-状态：仓库源码 **0.1.10**，已打包并装入 `web` profile（2026-12-12）。0.1.10 的本地验证：`node scripts/check.mjs` 通过、两个测试套件共 73 例全绿。上游请求失败时立即重试（不延迟）：首次 + 最多 5 次重试共 6 次尝试，任何错误都重试（HTTP 状态、网络、超时、响应不可读），全部失败才把最后一次报错返回；调用方主动取消不重试。版本现查为准：`dsh plugin --profile web why dsh-read-img`。0.1.7 起插件带**浏览器半边**：侧栏「插件」→ `dsh-read-img` → `read-img` 行会多一个**配置**入口，可热改 `baseURL` / `apiKey` / `model` / `maxTokens`，保存后**下一次** `read_img` 就用新值（不用重启 Host）。浏览器半边要**刷新页面**才出现；替换已安装包的宿主 JS 仍需重启 Host（见仓库根 [INSTALL.md §15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。
+状态：仓库源码 **0.1.12**，已打包并装入 `web` profile（2026-12-13；0.1.11 装出崩溃版后曾由用户卸载，见事故记录；0.1.12 经设计+代码两轮独立评审并闭环条件后安装，宿主 JS 变更需重启 Host 生效）。隐藏 `read_image` 改为按模型能力**门控执行**（见 [docs/read-img/INCIDENT-2026-12-12-hide-tools.md](../docs/read-img/INCIDENT-2026-12-12-hide-tools.md) 与 [DESIGN-2026-12-13-capability-hide.md](../docs/read-img/DESIGN-2026-12-13-capability-hide.md)）：模型能识图时调用放行，明确纯文本才拒绝，无法判定按未知态拒绝并记日志。声明层过滤已核查不可行（对话路径 options 冻结、声明 provider-owned），不再尝试。上游请求失败时立即重试（不延迟）：首次 + 最多 5 次重试共 6 次尝试，任何错误都重试（HTTP 状态、网络、超时、响应不可读），全部失败才把最后一次报错返回；调用方主动取消不重试。版本现查为准：`dsh plugin --profile web why dsh-read-img`。0.1.7 起插件带**浏览器半边**：侧栏「插件」→ `dsh-read-img` → `read-img` 行会多一个**配置**入口，可热改 `baseURL` / `apiKey` / `model` / `maxTokens`，保存后**下一次** `read_img` 就用新值（不用重启 Host）。浏览器半边要**刷新页面**才出现；替换已安装包的宿主 JS 仍需重启 Host（见仓库根 [INSTALL.md §15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。
 
-0.1.8 变更（质量/性能审查跟进，0.1.9 仅撤掉 SVG）：本地文件新增图片魔数门禁——嗅探不到 png/jpeg/gif/webp/bmp 的文件直接拒绝，不再以 `image/png` 回落发出（任意可读文件不再能借此送往端点；SVG 亦拒绝：端点实测不解码，本地拒绝比端点 400 清楚）；像素尺寸上限（1 亿像素/单边 32768，从文件头读取）；读文件改界限读（至多读 `maxBytes+1` 字节、过程中不查大小，不再有 stat 与 read 之间的竞态窗口，可响应取消）；响应体改为流式封顶读取（无 `content-length` 也拦得住，超限即取消）、响应读取失败包装成插件错误信息，超时定时器在响应读完后清除；并发相同调用共享一次在途请求；URL 答案缓存 5 分钟过期，文件答案仍按内容哈希（同文件内容永不过期）；问题截断会明示；数值配置改整数+范围校验、`null` 视为未设置；签名与缓存键改 JSON 编码（不再靠分隔符拼接）；隐藏器改单遍就地过滤（不再重入 `ctx.llm.stream` 丢弃宿主 prepared 调用）；配置页新增「清除已保存的 API Key」勾选。接受的残余：文件缓存命中仍要整读+哈希（内容寻址的固有成本，≤10MB 量级）；请求体本身的拷贝（base64+JSON）是线格式固有的；路由声明 `toolUpdate` 时隐藏可能被宿主重建绕过，pre-execute 守卫仍是最后一道。
+0.1.8 变更（质量/性能审查跟进，0.1.9 仅撤掉 SVG）：本地文件新增图片魔数门禁——嗅探不到 png/jpeg/gif/webp/bmp 的文件直接拒绝，不再以 `image/png` 回落发出（任意可读文件不再能借此送往端点；SVG 亦拒绝：端点实测不解码，本地拒绝比端点 400 清楚）；像素尺寸上限（1 亿像素/单边 32768，从文件头读取）；读文件改界限读（至多读 `maxBytes+1` 字节、过程中不查大小，不再有 stat 与 read 之间的竞态窗口，可响应取消）；响应体改为流式封顶读取（无 `content-length` 也拦得住，超限即取消）、响应读取失败包装成插件错误信息，超时定时器在响应读完后清除；并发相同调用共享一次在途请求；URL 答案缓存 5 分钟过期，文件答案仍按内容哈希（同文件内容永不过期）；问题截断会明示；数值配置改整数+范围校验、`null` 视为未设置；签名与缓存键改 JSON 编码（不再靠分隔符拼接）；隐藏器改单遍就地过滤（不再重入 `ctx.llm.stream` 丢弃宿主 prepared 调用）；配置页新增「清除已保存的 API Key」勾选。接受的残余：文件缓存命中仍要整读+哈希（内容寻址的固有成本，≤10MB 量级）；请求体本身的拷贝（base64+JSON）是线格式固有的；路由声明 `toolUpdate` 时隐藏可能被宿主重建绕过，pre-execute 守卫仍是最后一道。（0.1.12 起声明层整体移除，上述单遍过滤与本条残余均被取代，见文末版本记录。）
 
 ## 作用
 
@@ -30,7 +30,7 @@ read_img(path, question?)
 | 工具声明由 provider 拥有，不再随 `system-prompt/assemble` 瀑布传递 | `dsh-system-prompt/lib/index.js:396-408`（0.2.2 起 `tools` 在瀑布之后才合并） |
 | 会话工作目录取自 `exec.agent.session.header.cwd` | `dsh-session/lib/types/index.d.ts:154`（`readonly header: SessionHeader`，`cwd` 为创建元数据） |
 | 视觉调用：`POST {baseURL}/chat/completions`，content 为 `text` + `image_url` 两段（OpenAI 兼容） | 本插件 `lib/vision.js` |
-| 隐藏工具：`llm/stream` 的入参带 `tools`，过滤后重入瀑布即改变本次声明 | `dsh-llm/lib/types/types.d.ts:556`（`tools?: ToolSchema[]`）、`dsh-llm/lib/index.js:786-796`（`toolUpdate` 未声明时声明直接取 `tools`） |
+| 门控工具：`tools/pre-execute` 守卫 async 直查 `ctx.llm.resolveModelInfo(provider, model, signal)` 的 `inputModalities`；声明层（`llm/stream` options 已冻结、组装后声明 provider-owned）不可过滤 | `dsh-tools/lib/pipeline.js:386`（消费端 await）、`dsh-llm/lib/index.js:2222-2228`、`dsh-agent-loop/lib/index.js:1090,1098-1102`（冻结）、`dsh-system-prompt/lib/index.js:401-412`（provider-owned） |
 | 调用兜底：`tools/pre-execute` 返回 `{ kind: "deny", reason }` | `dsh-tools/lib/types/contracts.d.ts:321-326`（`PreToolDecision`） |
 
 **为什么只有一个工具、没有消息改写**：本插件的需求是「模型主动去读一个文件」，属于工具语义。用户粘贴图片的场景由别处负责，所以不改写任何消息，也不注册额外工具——上下文里只多一个 schema（979 字节，约 250 tokens）。**唯一例外**是可关闭的工具隐藏器（`hideTools`），见下文〈隐藏官方的 `read_image`〉。
@@ -43,7 +43,7 @@ read_img(path, question?)
 
 - **只有下限，没有上界**。上界（原先的 `>=0.2.0-rc.2 <0.3.0`）会让 dsh 的版本闸门在**安装时直接拒绝** 0.3.x——一次正常的官方升级就变成「插件不可用」。`check` 现在会拒绝任何带空间隔或 `^`/`~` 的写法。
 - **下限为什么从 `0.2.0-rc.2` 抬到 `0.2.2-rc.1`**：0.1.7 的浏览器半边依赖这一版才有的契约——`plugins.row.config` 插件行配置 slot（keyed by `<包名>#<行 id>`）、settings 表单只投影 `volatile()` 字段、以及 `form.mutate(ops, expectedRevision)` 这条写入口。这些在 `0.2.0-rc.2` 里没有，声明支持会更早的版本等于让用户装上后配置页不出现。
-- **下限依据（Host 半边）**：`tools/pre-execute` 事件与 `PreToolDecision.kind: "deny"`、`defineTool` 的 `output.schema`/`output.render`、`llm/stream` 入参里的 `tools?: ToolSchema[]`、会话头的绝对 `cwd`。
+- **下限依据（Host 半边）**：`tools/pre-execute` 事件与 `PreToolDecision.kind: "deny"`、`defineTool` 的 `output.schema`/`output.render`、`ctx.llm.resolveModelInfo` 的异步能力查询、会话头的绝对 `cwd`。
 - **`peerDependencies` 不参与版本闸门**：dsh 自己的判定逻辑是「有 `engines.dsh` 时由它单独决定，忽略 peerDependencies」（`dsh-app-boot/lib/index.js` 的 `unmetRequirements` 注释）。那两个 optional peer 只是「这些名字来自宿主」的文档，不作为版本要求。
 
 ## 配置
@@ -80,7 +80,7 @@ read_img(path, question?)
 | `timeoutMs` | `120000` | 单次请求超时；工具级硬超时自动设为该值 +15s |
 | `maxImageBytes` | `10485760` | 本地图片大小上限，超了直接报错、不发请求 |
 | `thinking` | `false` | 是否允许视觉模型思考。关闭时发送 `chat_template_kwargs: {enable_thinking: false}`；开启时不发，交给端点默认 |
-| `hideTools` | `["read_image"]` | 从模型声明里移除、并在调用时拒绝的工具名。默认隐藏宿主自带的 `read_image`；设为 `[]` 即完全关闭 |
+| `hideTools` | `["read_image"]` | 执行时按当前路由能力拒绝的工具名（声明层不隐藏：文字路由仍看得到声明，由守卫拒绝并指向 `read_img`）。默认门控宿主自带的 `read_image`；设为 `[]` 即完全关闭 |
 | `prompt` | 见源码 | 未给 `question` 时的默认指令 |
 
 ## 数据流向与信任边界
@@ -92,16 +92,17 @@ read_img(path, question?)
 
 ## 隐藏官方的 `read_image`
 
-宿主自带的 `read_image`（`@deepseek-ai/dsh-tool-fs`）**始终注册**，只在执行时检查路由模态：纯文本模型调用它，会拿到一个被请求投影替换成 `[image omitted because this model accepts text only; …]` 的占位符。模型看到名字和描述会以为它能看图，于是白调一轮。
+宿主自带的 `read_image`（`@deepseek-ai/dsh-tool-fs`）**始终注册**。在 rc.5 的执行体内它已有能力门：路由未声明图片输入时直接拒绝（不做任何文件 I/O）。本插件在它之前再加一道执行守卫，价值有二：拒绝文案换成改道指引（用 `read_img` 按路径读图），以及把判定做对——旧版按名无差别拒绝，曾把能识图模型的正常调用误拒（2026-12-12 生产事故，见事故记录）。
 
-本插件的处理：
+本插件的处理（只有一层，刻意不做声明过滤）：
 
-1. **声明过滤**：在 `llm/stream` 里把 `hideTools` 中的名字从 `options.tools` 移除，再重入瀑布（瀑布是幂等的，第二次必然走到 `next()`，不会递归）；
-2. **调用兜底**：`tools/pre-execute` 对同名调用直接拒绝，并告诉模型改用 `read_img`。
+- **执行守卫**：`tools/pre-execute` 对 `hideTools` 中的名字按当前路由能力判定——`resolveModelInfo` 明确含 `"image"` 则放行；明确不含则拒绝并指向 `read_img`；无法判定（取不到路由、查询失败/超时、模态未定义）同样拒绝，但文案明示「能力未知」并记 warn 日志，两态可分辨。
 
-**失败策略是 fail-open**：配置读取异常、`tools` 不是数组、字段改名……任何非预期情况都原样 `next()`——隐藏器看不懂请求时，绝不阻断请求。代价是宿主若改了字段名，工具会静默重新出现，而不是报错。
+**为何不在声明层隐藏**：对话路径上 `llm/stream` 拿到的 options 已被宿主冻结，组装阶段声明又被强制还原为 provider-owned，`toolUpdate` 路由再从历史重建——三条缝全堵死（证据见设计稿 v3 §2）。早期版本声称的声明过滤在主路径上从未生效过。文字模型仍能看到 `read_image` 声明、可能发出一次调用，由守卫一轮拒绝并改道，代价等同宿主自身能力门的拒绝。
 
-不想要这个行为：`hideTools: []`（过滤器与兜底同时关闭）。
+**失败策略**：形状异常 fail-open（配置读取异常等原样 `next()`，且守卫绝不二次调用 `next()`）；能力判定 fail-closed。不缓存判定结果：进程内改 profile 模态声明无失效事件直达本插件，缓存会把「已改好的路由」继续误拒——每次守卫调用直查（并发同路由共享一次在途查询，10 秒 race 超时由本插件强制，不依赖适配器遵从 signal）。
+
+不想要这个行为：`hideTools: []`（守卫关闭）。
 
 ---
 
@@ -131,7 +132,7 @@ read_img(path, question?)
 | 插件用例 `pnpm test:plugin` | **11/11 通过**，无 `node_modules` 也能跑 |
 | live 用例 `pnpm test:live` | 未配置 `VISION_BASE`/`VISION_KEY`/`VISION_MODEL` 时 **1 skipped / exit 0**；本次未打真实端点 |
 | 应用内探针（子智能体调用 `read_img`） | 0.1.5 时通过（绝对 / 相对 / 错误路径）；0.1.6 未重跑 |
-| 上下文占用 | 1 个工具，schema 979 字节（约 250 tokens）；且不再声明官方的 `read_image`（省 1120 字节） |
+| 上下文占用 | 1 个工具，schema 979 字节（约 250 tokens）；官方的 `read_image` 声明仍在（声明层不可过滤，见上节），靠执行守卫门控 |
 
 > **`pnpm test:plugin` 不需要 `node_modules`，也不需要软链**。`lib/index.js` 从宿主拿两个包（`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-tools`），而插件自身不依赖它们；测试用 `test/host-packages.mjs` 在本机找已安装的 dsh，把这两个裸标识符别名到该安装里的真实文件（`test/host-loader.mjs` 是解析钩子），所以 `lib/` 一行不用改、也不新增依赖。查找顺序：`DSH_HOST_DIR`（指向已安装的 `@deepseek-ai/dsh` 包目录）→ node 自己的全局模块目录 → PATH 各条目下的模块目录。找不到就**直接失败**并打印查过哪些路径，不会静默跳过。
 > `pnpm test` 本身零依赖，任何机器可跑；`pnpm test:live` 没配环境变量时只报一个 skip。
@@ -222,6 +223,8 @@ foreach ($file in 'lib/index.js','lib/cache.js','lib/image.js','lib/vision.js','
 
 ## 版本
 
+- 0.1.12 — 事故修复重做（设计稿 v3 + 两轮独立评审）：删除 `llm/stream` 声明层（主路径 options 冻结、声明 provider-owned，过滤从未生效；async handler 曾使整会话崩溃）；仅保留 `tools/pre-execute` async 守卫，按 `resolveModelInfo` 能力判定，明确纯文本拒绝 / 未知态拒绝（文案区分 + warn）；不跨调用缓存（进程内改声明无失效事件）；查询 10s race 强制超时。测试计数现查各套件。
+- 0.1.11 — 按能力判定的第一版修复：`llm/stream` handler 做成 async 导致宿主分发崩溃（装机即整会话不可用，用户卸载）。版本号作废不复用；工作区后续改为同步+后台缓存，未发版即被 v3 设计取代。
 - 0.1.6 — 评审修复四项：`engines.dsh` 去掉上界（`>=0.2.0-rc.2 <0.3.0` → `>=0.2.0-rc.2`，`check` 现在拒绝任何上界写法）；`file://` 带主机名改为**显式检查 `URL.hostname`**、两端一律拒绝（不再依赖 `fileURLToPath` 的平台差异），并在报错里指向 UNC 路径这一可用形式；`image.test.mjs` 与 `plugin.test.mjs` 去掉 POSIX 写死的期望（改用 `resolve`/`pathToFileURL`/`fileURLToPath` 生成，平台差异单独成用例）；`test:plugin` 不再需要 `node_modules`（测试自动从已安装的 dsh 解析两个宿主包）。用例 37→42，插件用例 11/11。live 用例未配置环境变量时改为明确 skip。文档同步「零绝对路径」。
 - 0.1.5 — 评审修复：默认值数组不再被共享引用（`hideTools` 每次拷贝、`DEFAULTS.hideTools` 冻结）；`file://` 带主机名的报错带 `read_img:` 前缀；调用方取消不再被误报成超时；媒体类型改为**魔数优先**；响应体超过 4 MB 直接拒绝。用例 32→37、10→11。
 - 0.1.4 — 新增 `hideTools`（默认 `["read_image"]`）：在 `llm/stream` 里过滤声明、在 `tools/pre-execute` 里拒绝调用，全程 fail-open。停用宿主那个永远拿不到内容的官方图像工具，避免模型误调。

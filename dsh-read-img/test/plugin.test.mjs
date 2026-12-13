@@ -322,5 +322,5 @@ test("apply: a disabled plugin registers neither the tool nor the hider", () => 
 
   apply(ctx, { enabled: true });
   assert.equal(registered.length, 1);
-  assert.deepEqual(events.sort(), ["llm/stream", "tools/pre-execute"]);
+  assert.deepEqual(events.sort(), ["tools/pre-execute"]);
 });
