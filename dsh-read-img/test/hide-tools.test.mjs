@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hiddenSet, installToolHider } from "../lib/hide-tools.js";
+import { hiddenSet, installToolHider, resolveLlmService } from "../lib/hide-tools.js";
 
 // Design: docs/read-img/DESIGN-2026-12-13-capability-hide.md v3.
 // The guard is the ONLY decision layer (declaration filtering is provably
@@ -69,6 +69,35 @@ function agentViaOptions(provider, model) {
 }
 
 const allowNext = () => "next";
+
+test("resolveLlmService: ctx.get wins and a throwing direct getter does not mask it (C1/N1)", () => {
+  const viaGet = { marker: "get" };
+  const viaDirect = { marker: "direct" };
+  const proxyLike = {
+    get llm() {
+      throw new Error('cannot get property "llm" without inject');
+    },
+    get: (name) => (name === "llm" ? viaGet : undefined),
+  };
+  assert.equal(resolveLlmService(proxyLike), viaGet);
+
+  // Direct-only contexts (plain fakes, inject-llm ctxs) still resolve.
+  assert.equal(resolveLlmService({ llm: viaDirect }), viaDirect);
+  // get() throwing falls through to a working direct property.
+  assert.equal(
+    resolveLlmService({
+      get() {
+        throw new Error("store exploded");
+      },
+      llm: viaDirect,
+    }),
+    viaDirect,
+  );
+  // Nothing anywhere: undefined, not a throw.
+  assert.equal(resolveLlmService({}), undefined);
+  assert.equal(resolveLlmService(null), undefined);
+  assert.equal(resolveLlmService(undefined), undefined);
+});
 
 test("hiddenSet: drops empty and non-string names", () => {
   assert.deepEqual([...hiddenSet(["a", "", null, 42, "b"])], ["a", "b"]);

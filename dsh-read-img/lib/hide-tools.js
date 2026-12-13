@@ -49,37 +49,113 @@ export function hiddenSet(names) {
   return new Set((names ?? []).filter((name) => typeof name === "string" && name.length > 0));
 }
 
-/** Default budget for one capability lookup before the guard decides "unknown". */
+/** Default budget for one capability lookup before deciding "unknown". */
 export const DEFAULT_CAPABILITY_TIMEOUT_MS = 10_000;
+
+/** @param {() => unknown} fn */
+function safe(fn) {
+  try {
+    return fn();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve the host `llm` service from a cordis context WITHOUT requiring an
+ * `inject(["llm"])` relationship: `ctx.get("llm")` reads the service store
+ * and returns undefined when absent, while direct `ctx.llm` access on a
+ * context that never injected `llm` goes through the cordis proxy trap
+ * and THROWS (`cannot get property "llm" without inject`). So `get` is
+ * tried first and each attempt is independently defended — a throwing
+ * direct access must never mask a working `get` (design review3 N1/C1).
+ * @param {any} ctx
+ * @returns {any}
+ */
+export function resolveLlmService(ctx) {
+  if (ctx === null || (typeof ctx !== "object" && typeof ctx !== "function")) return undefined;
+  return safe(() => ctx.get?.("llm")) ?? safe(() => ctx.llm);
+}
+
+/**
+ * Create a capability query: pending-deduplicated, race-bounded, never
+ * rejects. One instance is shared between the execution guard and the
+ * `read_img` visibility condition so concurrent same-route decisions pay
+ * a single lookup. Nothing is cached across calls (module header).
+ * @param {() => any} getLlm - resolves the llm service at call time.
+ * @param {number} [timeoutMs]
+ * @returns {(provider: string, model: string, signal?: AbortSignal) => Promise<"capable" | "text-only" | "unknown">}
+ */
+export function createCapabilityQuery(getLlm, timeoutMs = DEFAULT_CAPABILITY_TIMEOUT_MS) {
+  const budget =
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_CAPABILITY_TIMEOUT_MS;
+  /**
+   * In-flight lookups by route. An entry lives only until its lookup
+   * settles (or times out); nothing is cached across calls.
+   * @type {Map<string, Promise<"capable" | "text-only" | "unknown">>}
+   */
+  const pending = new Map();
+
+  return function queryCapability(provider, model, execSignal) {
+    const key = `${provider}\u0000${model}`;
+    const inFlight = pending.get(key);
+    if (inFlight !== undefined) return inFlight;
+
+    const underlying = (async () => {
+      try {
+        const llm = safe(() => getLlm());
+        const timeoutSignal =
+          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? AbortSignal.timeout(budget)
+            : undefined;
+        const signal =
+          execSignal !== undefined && timeoutSignal !== undefined && typeof AbortSignal.any === "function"
+            ? AbortSignal.any([execSignal, timeoutSignal])
+            : (execSignal ?? timeoutSignal);
+        const info = await llm?.resolveModelInfo?.(provider, model, signal);
+        if (!Array.isArray(info?.inputModalities)) return "unknown";
+        return info.inputModalities.includes("image") ? "capable" : "text-only";
+      } catch {
+        return "unknown";
+      }
+    })();
+    // The race below abandons this promise on timeout; a late rejection
+    // must not surface as unhandled. (The async body already converts
+    // failures to "unknown", this is belt-and-braces for exotic doubles.)
+    underlying.catch(() => {});
+
+    let timer;
+    const timeoutOutcome = new Promise((resolve) => {
+      timer = setTimeout(() => resolve("unknown"), budget);
+    });
+    const raced = Promise.race([underlying, timeoutOutcome]).then((outcome) => {
+      clearTimeout(timer);
+      if (pending.get(key) === raced) pending.delete(key);
+      return outcome;
+    });
+    pending.set(key, raced);
+    return raced;
+  };
+}
 
 /**
  * Install the execution guard.
  * @param {any} ctx - cordis context carrying `llm` (and optionally `logger`).
  * @param {() => { hideTools: string[] }} getConfig
- * @param {{ capabilityTimeoutMs?: number }} [opts] - test seam for the lookup budget.
+ * @param {{ capabilityTimeoutMs?: number, capabilityQuery?: ReturnType<typeof createCapabilityQuery> }} [opts]
+ *   - `capabilityTimeoutMs` is the test seam for the lookup budget;
+ *   - `capabilityQuery` lets `apply()` share one query instance with the
+ *     `read_img` visibility condition.
  */
 export function installToolHider(ctx, getConfig, opts = {}) {
   const timeoutMs =
     Number.isFinite(opts?.capabilityTimeoutMs) && opts.capabilityTimeoutMs > 0
       ? opts.capabilityTimeoutMs
       : DEFAULT_CAPABILITY_TIMEOUT_MS;
-
-  /**
-   * In-flight capability lookups, deduplicated by route. An entry lives
-   * only until its lookup settles (or times out); nothing is cached across
-   * calls — see the module header for why.
-   * @type {Map<string, Promise<"capable" | "text-only" | "unknown">>}
-   */
-  const pending = new Map();
-
-  /** @param {() => unknown} fn */
-  function safe(fn) {
-    try {
-      return fn();
-    } catch {
-      return undefined;
-    }
-  }
+  const queryCapability =
+    typeof opts?.capabilityQuery === "function"
+      ? opts.capabilityQuery
+      : createCapabilityQuery(() => resolveLlmService(ctx), timeoutMs);
 
   /**
    * The provider/model an execution belongs to, tried in order until one
@@ -114,58 +190,6 @@ export function installToolHider(ctx, getConfig, opts = {}) {
       }
     }
     return {};
-  }
-
-  /**
-   * One capability lookup for an exact route, race-bounded by `timeoutMs`.
-   * The host only passes the signal through to the adapter (which may
-   * ignore it), so the bound is enforced here: on timeout the outcome is
-   * "unknown", the pending entry is dropped, and a late settle is ignored.
-   * Concurrent callers for the same route join the same lookup.
-   * @param {string} provider
-   * @param {string} model
-   * @param {AbortSignal | undefined} execSignal
-   * @returns {Promise<"capable" | "text-only" | "unknown">}
-   */
-  function queryCapability(provider, model, execSignal) {
-    const key = `${provider}\u0000${model}`;
-    const inFlight = pending.get(key);
-    if (inFlight !== undefined) return inFlight;
-
-    const underlying = (async () => {
-      try {
-        const llm = ctx.llm ?? ctx.get?.("llm");
-        const timeoutSignal =
-          typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-            ? AbortSignal.timeout(timeoutMs)
-            : undefined;
-        const signal =
-          execSignal !== undefined && timeoutSignal !== undefined && typeof AbortSignal.any === "function"
-            ? AbortSignal.any([execSignal, timeoutSignal])
-            : (execSignal ?? timeoutSignal);
-        const info = await llm?.resolveModelInfo?.(provider, model, signal);
-        if (!Array.isArray(info?.inputModalities)) return "unknown";
-        return info.inputModalities.includes("image") ? "capable" : "text-only";
-      } catch {
-        return "unknown";
-      }
-    })();
-    // The race below abandons this promise on timeout; a late rejection
-    // must not surface as unhandled. (The async body already converts
-    // failures to "unknown", this is belt-and-braces for exotic doubles.)
-    underlying.catch(() => {});
-
-    let timer;
-    const timeoutOutcome = new Promise((resolve) => {
-      timer = setTimeout(() => resolve("unknown"), timeoutMs);
-    });
-    const raced = Promise.race([underlying, timeoutOutcome]).then((outcome) => {
-      clearTimeout(timer);
-      if (pending.get(key) === raced) pending.delete(key);
-      return outcome;
-    });
-    pending.set(key, raced);
-    return raced;
   }
 
   ctx.on("tools/pre-execute", async (exec, next) => {

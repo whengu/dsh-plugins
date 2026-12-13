@@ -2,9 +2,9 @@
  * dsh-read-img — one tool that reads a local image file with an external
  * OpenAI-compatible vision model.
  *
- * The deployed chat models are text-only. When the agent takes a screenshot or
- * is handed an image path, this tool is how it learns what the picture
- * contains. No prompt rewriting, no message rewriting, no bridge, no UI.
+ * Chat models that cannot view images learn what a screenshot or image
+ * file contains through this tool. No prompt rewriting, no message
+ * rewriting, no bridge, no UI.
  *
  * The single opt-out exception is the tool gate (`hideTools`): it refuses
  * named tools at execution time when the current route cannot use them
@@ -18,7 +18,12 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { LruCache } from "./cache.js";
 import { readImageFile, toTarget } from "./image.js";
 import { callVision } from "./vision.js";
-import { installToolHider } from "./hide-tools.js";
+import {
+  createCapabilityQuery,
+  DEFAULT_CAPABILITY_TIMEOUT_MS,
+  installToolHider,
+  resolveLlmService,
+} from "./hide-tools.js";
 
 export const name = "dsh-read-img";
 
@@ -294,18 +299,47 @@ export function createReader({ getConfig, cache, fetchImpl, readFileImpl }) {
  * Register the single tool.
  * @param {any} ctx - cordis context carrying the `tools` service.
  * @param {() => ReturnType<typeof normalizeConfig>} getConfig
+ * @param {(provider: string, model: string, signal?: AbortSignal) => Promise<string>} [capabilityQuery]
+ *   Shared capability lookup for the step-time `when` visibility condition.
  */
-export function registerReadImg(ctx, getConfig) {
+export function registerReadImg(ctx, getConfig, capabilityQuery) {
   const cache = new LruCache(CACHE_LIMIT);
   const read = createReader({ getConfig, cache });
+
+  // Step-time visibility: on a route that can view images natively this
+  // tool stays out of the declaration (and dispatch); everywhere else it
+  // participates. The condition must never reject — a rejection fails
+  // step preparation in the host resolver — so every failure path shows
+  // the tool (fail-open visibility; the dangerous direction would be
+  // hiding the only image path on a route that needs it).
+  const when = async (context) => {
+    try {
+      const selection = context?.modelSelection;
+      const provider = selection?.provider;
+      const model = selection?.model;
+      if (
+        typeof provider !== "string" ||
+        provider === "" ||
+        typeof model !== "string" ||
+        model === "" ||
+        typeof capabilityQuery !== "function"
+      ) {
+        return true;
+      }
+      const outcome = await capabilityQuery(provider, model, context?.signal);
+      return outcome !== "capable";
+    } catch {
+      return true;
+    }
+  };
 
   ctx.tools.register(
     defineTool({
       name: TOOL_NAME,
       description:
         "Read a local image file (or an http(s) image URL) with an external vision model and return what it shows as text. " +
-        "Use it whenever you need to see a screenshot, photo, diagram or scanned page — for example right after a browser or " +
-        "desktop tool saved a screenshot to a path. The chat model itself cannot view images; this tool is how it learns the content. " +
+        "Use this when the chat model cannot view images itself and you need to see a screenshot, photo, diagram or scanned " +
+        "page — for example right after a browser or desktop tool saved a screenshot to a path. " +
         "Accepts absolute paths, paths relative to the session working directory, and file:// or http(s) URLs. " +
         "PNG, JPEG, WebP, GIF and BMP are supported (SVG is not: the deployed endpoint cannot decode it).",
       parameters: {
@@ -333,6 +367,7 @@ export function registerReadImg(ctx, getConfig) {
         return read(args, exec);
       },
     }),
+    { when },
   );
 }
 
@@ -347,12 +382,26 @@ export function apply(ctx, config) {
   // re-activate the row for a volatile write. Same shape as the shipped
   // providers, whose option closures call `.get()` per use.
   const getConfig = () => normalizeConfig(liveConfig(config));
+  // One capability query shared by the execution guard and the read_img
+  // visibility condition. The llm service is resolved at call time from
+  // whichever captured context can see it (inject order is not
+  // guaranteed); resolveLlmService tries the inject-free store read
+  // first on each candidate context.
+  let llmCtx;
+  let toolCtxRef;
+  const capabilityQuery = createCapabilityQuery(
+    () =>
+      resolveLlmService(llmCtx) ?? resolveLlmService(toolCtxRef) ?? resolveLlmService(ctx),
+    DEFAULT_CAPABILITY_TIMEOUT_MS,
+  );
   ctx.inject(["tools"], (toolCtx) => {
+    toolCtxRef = toolCtx;
     if (!getConfig().enabled) return;
-    registerReadImg(toolCtx, getConfig);
+    registerReadImg(toolCtx, getConfig, capabilityQuery);
   });
-  ctx.inject(["llm"], (llmCtx) => {
+  ctx.inject(["llm"], (injectedCtx) => {
+    llmCtx = injectedCtx;
     if (!getConfig().enabled) return;
-    installToolHider(llmCtx, getConfig);
+    installToolHider(injectedCtx, getConfig, { capabilityQuery });
   });
 }

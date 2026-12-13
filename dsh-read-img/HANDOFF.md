@@ -40,8 +40,8 @@
 
 | 文件 | 哈希 | 字节 | 说明 |
 |---|---|---|---|
-| `lib/index.js` | `8A795861F86AAA40` | 9207 | 入口：Config、normalizeConfig、createReader、工具注册、隐藏器装配 |
-| `lib/hide-tools.js` | `CE8E02DD66456BAB` | 9782 | 仅 `tools/pre-execute` async 执行守卫（0.1.12，重做中）：按能力判定、无跨调用缓存、race 超时；`llm/stream` 声明层已删（见事故记录与设计稿 v3） |
+| `lib/index.js` | `FEFA45941B8841AA` | 17327 | 入口：Config、normalizeConfig、createReader、工具注册（含按步 `when` 可见性，0.1.13）、门控装配 |
+| `lib/hide-tools.js` | `8982F80ECC7F8B7A` | 11009 | `tools/pre-execute` async 执行守卫 + 共享能力查询工厂（0.1.13）：按能力判定、无跨调用缓存、race 超时、get-first 服务解析；`llm/stream` 声明层已删（见事故记录与设计稿 v3、可见性设计稿） |
 | `lib/image.js` | `6861E93654E615FE` | 5090 | 路径分类、`file:` URL 主机名规则、magic bytes 嗅探（魔数优先）、读文件与大小限制 |
 | `lib/vision.js` | `2252F97115172D10` | 4729 | `/chat/completions` 调用、思考开关、响应解析、超时/取消区分、响应体上限 |
 | `lib/cache.js` | `2A0EB842C136BBDC` | 1102 | 有界 LRU |
