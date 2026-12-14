@@ -364,8 +364,25 @@ if (after?.error) {
 	process.exit(1);
 }
 
+/**
+ * Volatile formatted timestamps.
+ *
+ * The client renders `recordedAt` with a bare `toLocaleString()`, so the text
+ * follows the reader's locale and timezone by design. A frozen baseline
+ * captured on one machine (`1970/1/1 08:00:00`, zh-CN) therefore differs from
+ * the same tree rendered elsewhere (`1/1/1970, 8:00:00 AM`, en-US) without any
+ * code change. This harness protects tree SHAPE, not locale formatting, so a
+ * full date+time substring is normalized to a placeholder on BOTH sides (and
+ * in a written baseline). A missing date still differs — the placeholder is
+ * part of the compared string — so the check keeps its teeth.
+ */
+const DATETIME_RE =
+	/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}:\d{2}|\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}:\d{2}:\d{2}|\d{1,2}\/\d{1,2}\/\d{4},?\s+\d{1,2}:\d{2}:\d{2}\s?(?:AM|PM)?/g;
+const normalizeVolatile = (tree) =>
+	(tree ?? []).map((node) => (typeof node === "string" ? node.replace(DATETIME_RE, "<datetime>") : node));
+
 if (writeBaseline) {
-	const trees = Object.fromEntries(after.map((entry) => [entry.name, entry.collapsed ?? []]));
+	const trees = Object.fromEntries(after.map((entry) => [entry.name, normalizeVolatile(entry.collapsed ?? [])]));
 	writeFileSync(
 		BASELINE_PATH,
 		`${JSON.stringify(
@@ -406,9 +423,11 @@ if (JSON.stringify(expectedNames) !== JSON.stringify(baselineNames)) {
 for (const entry of after) {
 	const before = baseline.trees?.[entry.name] ?? [];
 	const now = entry.collapsed ?? [];
-	if (JSON.stringify(before) !== JSON.stringify(now)) {
+	const beforeN = normalizeVolatile(before);
+	const nowN = normalizeVolatile(now);
+	if (JSON.stringify(beforeN) !== JSON.stringify(nowN)) {
 		let at = 0;
-		while (at < Math.min(before.length, now.length) && before[at] === now[at]) at += 1;
+		while (at < Math.min(beforeN.length, nowN.length) && beforeN[at] === nowN[at]) at += 1;
 		problems.push(`${entry.name}: collapsed tree differs from the baseline at node ${at}`);
 		console.log(`    baseline: ${JSON.stringify(before.slice(Math.max(0, at - 2), at + 4))}`);
 		console.log(`    working : ${JSON.stringify(now.slice(Math.max(0, at - 2), at + 4))}`);

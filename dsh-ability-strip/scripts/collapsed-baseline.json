@@ -19,7 +19,7 @@
     "stale": [
       "<div>",
       "<div aria=展开明细 | title=明细>",
-      "<span aria=MCP | title=MCP：上次活跃时的读数 · 1 个 MCP 工具 · 1970/1/1 08:00:00>",
+      "<span aria=MCP | title=MCP：上次活跃时的读数 · 1 个 MCP 工具 · <datetime>>",
       "<svg>",
       "<path>",
       "</path>",
