@@ -296,24 +296,40 @@ export function createReader({ getConfig, cache, fetchImpl, readFileImpl }) {
 }
 
 /**
+ * Visibility switch for `read_img` (code constant, by user decision
+ * 2026-12-14: the host's own `read_image` declaration cannot be hidden,
+ * so ours stays resident alongside it). `false` = always visible;
+ * `true` restores the 0.1.13 behavior of hiding it on routes whose model
+ * can view images natively. Flipping requires a code edit + repack +
+ * host restart — same lifetime as every code constant in this plugin,
+ * deliberately not wired to any profile config surface.
+ */
+export const READ_IMG_VISIBILITY = Object.freeze({ hideOnCapable: false });
+
+/**
  * Register the single tool.
  * @param {any} ctx - cordis context carrying the `tools` service.
  * @param {() => ReturnType<typeof normalizeConfig>} getConfig
  * @param {(provider: string, model: string, signal?: AbortSignal) => Promise<string>} [capabilityQuery]
  *   Shared capability lookup for the step-time `when` visibility condition.
+ * @param {{ hideOnCapable?: boolean }} [visibility] - test seam; production uses READ_IMG_VISIBILITY.
  */
-export function registerReadImg(ctx, getConfig, capabilityQuery) {
+export function registerReadImg(ctx, getConfig, capabilityQuery, visibility = READ_IMG_VISIBILITY) {
   const cache = new LruCache(CACHE_LIMIT);
   const read = createReader({ getConfig, cache });
 
-  // Step-time visibility: on a route that can view images natively this
-  // tool stays out of the declaration (and dispatch); everywhere else it
-  // participates. The condition must never reject — a rejection fails
-  // step preparation in the host resolver — so every failure path shows
-  // the tool (fail-open visibility; the dangerous direction would be
-  // hiding the only image path on a route that needs it).
+  // Step-time visibility: resident by default (READ_IMG_VISIBILITY).
+  // With hideOnCapable enabled, a route that can view images natively
+  // keeps this tool out of the declaration (and dispatch); everywhere
+  // else it participates. The condition must never reject — a rejection
+  // fails step preparation in the host resolver — so every failure path
+  // shows the tool (fail-open visibility; the dangerous direction would
+  // be hiding the only image path on a route that needs it).
   const when = async (context) => {
     try {
+      // Resident by default (READ_IMG_VISIBILITY): no capability lookup at
+      // all on this path, so a broken lookup can never hide the tool.
+      if (visibility?.hideOnCapable !== true) return true;
       const selection = context?.modelSelection;
       const provider = selection?.provider;
       const model = selection?.model;

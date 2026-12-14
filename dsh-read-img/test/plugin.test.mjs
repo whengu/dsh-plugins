@@ -357,9 +357,9 @@ function fakeLlm({ modalities = ["text"], error, hang = false } = {}) {
 }
 
 /** Register read_img against a fake tools service; return the when condition. */
-function registerWithQuery(query) {
+function registerWithQuery(query, visibility = { hideOnCapable: true }) {
   const { ctx, registered, registeredOptions } = fakeCtx();
-  registerReadImg(ctx, () => config(), query);
+  registerReadImg(ctx, () => config(), query, visibility);
   assert.equal(registered.length, 1);
   assert.equal(registered[0].name, TOOL_NAME);
   assert.equal(typeof registeredOptions[0]?.when, "function", "registration carries a when condition");
@@ -367,6 +367,17 @@ function registerWithQuery(query) {
 }
 
 const sel = (provider = "p", model = "m") => ({ modelSelection: { provider, model } });
+
+test("visibility: default is resident — capable route still shows read_img and never queries", async () => {
+  // User decision 2026-12-14: with the native declaration unhideable, ours
+  // stays resident too. Default (no visibility arg) must short-circuit.
+  const llm = fakeLlm({ modalities: ["text", "image"] });
+  const { ctx, registered, registeredOptions } = fakeCtx();
+  registerReadImg(ctx, () => config(), createCapabilityQuery(() => llm));
+  assert.equal(registered.length, 1);
+  assert.equal(await registeredOptions[0].when(sel()), true);
+  assert.equal(llm.calls.length, 0, "resident path performs no capability lookup");
+});
 
 test("visibility: capable route hides read_img (when === false); description drops the false premise", async () => {
   const llm = fakeLlm({ modalities: ["text", "image"] });
