@@ -27,7 +27,7 @@ import { registerHostModules } from "./host-packages.mjs";
 // host supplies at runtime; alias it to the installed dsh before loading the
 // plugin (fails loudly with the search path when dsh is not installed).
 registerHostModules();
-const { apply } = await import("../lib/index.js");
+const { apply, SWITCHES } = await import("../lib/index.js");
 
 /** The only two events this plugin may use (both waterfalls; payloads in README). */
 const POST_EXECUTE = "tools/post-execute";
@@ -674,4 +674,18 @@ test("volatile config: plain booleans work and undefined fields fall back to shi
   assert.deepEqual(injected(poll.decision), [], "remindOnPoll absent: shipped false");
   const wait = await p.run(exec("wait_agent", agent), okText('{"timedOut":true}'));
   assert.deepEqual(injected(wait.decision), [], "remindOnWait plain false: silenced");
+});
+
+// Pins the one deliberate duplication (independent review D-1): the browser
+// half cannot import the host module, so lib/client.js restates the shipped
+// defaults for its untouched-row draft. If either side changes alone, this
+// goes red instead of the page silently showing the wrong default.
+test("client defaults mirror the shipped SWITCHES", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const clientSource = readFileSync(fileURLToPath(new URL("../lib/client.js", import.meta.url)), "utf8");
+  const match = clientSource.match(/const DEFAULTS = \{ remindOnPoll: (true|false), remindOnWait: (true|false) \}/);
+  assert.ok(match, "client DEFAULTS literal must stay greppable in this exact shape");
+  assert.equal(match[1] === "true", SWITCHES.poll, "client remindOnPoll default drifted from SWITCHES.poll");
+  assert.equal(match[2] === "true", SWITCHES.wait, "client remindOnWait default drifted from SWITCHES.wait");
 });
