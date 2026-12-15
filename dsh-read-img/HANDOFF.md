@@ -4,6 +4,8 @@
 > 本文写于 2026-11-09，最后更新于 0.1.6（同日）；快照基线：dsh `0.2.2-rc.1`、node `24.18.1`、Windows、profile `web`、仓库版本 `0.1.6`（线上装的是 `0.1.5`）。
 >
 > **0.1.7 起有变化，读本文时注意**：仓库源码已加入**浏览器半边**（`lib/client.js`，注册 `plugins.row.config` 给 `read-img` 行），`baseURL` / `apiKey` / `model` / `maxTokens` 四个字段改为 `volatile()` 并可在插件页热改；下文凡说"零浏览器半边、零设置页""端点参数只走 profile"的段落，指的都是 0.1.6 的状态。以 [README.md](README.md) 的「配置」一节为准。
+>
+> **2026-12-15 更新（0.1.15）**：工具隐藏器与执行守卫已整段删除（决策 6 已被推翻，见其节首订正）；插件现只注册 `read_img` 本体，无任何监听/拦截。本文 §2 快照与决策 6、§5 的 0.1.6 记录为历史状态，现行口径以 §2（已更新）、README 与代码为准。
 
 ## 1. 这是什么，为什么存在
 
@@ -15,8 +17,8 @@
 
 **方案要点**：
 
-- 一个工具、零浏览器半边、零设置页；唯一的 hook 是可关闭的工具隐藏器（见决策 6）；
-- 端点参数走 profile 的 `cordis.patch.yml`；
+- 一个工具（`read_img`）+ 浏览器半边配置页；零 hook——不监听任何宿主事件、不拦截、不隐藏官方工具（2026-12-15 裁决；旧隐藏器见决策 6 的订正注记）；
+- 端点四字段（baseURL / apiKey / model / maxTokens）可在插件页热改，其余字段走 profile 的 `cordis.patch.yml`；
 - 失败一律变成带原因的工具错误，不让整轮失败；
 - 结果按「内容 sha256 + 问题」缓存 64 条。
 
@@ -24,13 +26,13 @@
 
 | 项 | 状态 |
 |---|---|
-| 安装 | `web` profile，`0.1.6`（2026-11-09 以 tarball 装入 `file:/dsh-read-img/dist/dsh-read-img-0.1.6.tgz`）。同一操作里**卸载了第三方 `dsh-tool-vision` 0.10.6**（依赖 / bundles / node_modules 三处均已清除），模型配置照抄它（baseURL / apiKey / model / maxTokens）；装完**未重启 Host** 即生效（实测 `read_img` 可调用、`read_image` 被拒绝） |
-| 装载 | 线上跑的是 0.1.5：`include:read-img`，`fiberPhase: active`，热加载。装 0.1.6 时替换的是宿主 JS，**必须重启 Host**（仓库根 INSTALL.md §15.1） |
+| 安装 | `web` profile，`0.1.15`（2026-12-15 以 tarball 装入；`why` 现查为准）。历史：0.1.1 还在时卸载了第三方 `dsh-tool-vision` 0.10.6 并照抄其端点配置 |
+| 装载 | 生效时点以新会话探测为准（仓库根 INSTALL.md §15.1：本机实测热替换时好时坏，探不到再重启 Host） |
 | 静态检查 | `pnpm check` 通过（5 个 lib 文件语法 + 包契约 + patch 契约 + `engines.dsh` 单一下限） |
-| 离线用例 | **42/42** 通过（`pnpm test`，零依赖） |
-| 插件用例 | **11/11** 通过（`pnpm test:plugin`，**无需 `node_modules`**：测试自动从已安装的 dsh 解析宿主包） |
-| live 用例 | 未配置环境变量时 **1 skipped / exit 0**（0.1.5 时曾 1/1 通过，2.8s；0.1.6 未重跑真实端点） |
-| 应用内探针 | 0.1.5 时通过（绝对 / 相对 / 错误路径）；0.1.6 未重跑 |
+| 离线用例 | **45/45** 通过（`pnpm test`：cache/image/vision/client，零依赖） |
+| 插件用例 | **18/18** 通过（`pnpm test:plugin`，**无需 `node_modules`**：测试自动从已安装的 dsh 解析宿主包） |
+| live 用例 | 未配置环境变量时 **1 skipped / exit 0**（0.1.5 时曾 1/1 通过，2.8s；0.1.15 未重跑真实端点） |
+| 应用内探针 | 0.1.5 时通过（绝对 / 相对 / 错误路径）；0.1.15 未重跑（待新会话验证） |
 | 上下文占用 | 1 个工具，schema 约 1 KB（约 250 tokens） |
 | 待办 | 无阻塞。可选项：多图批量、`data:` URL、按问题缓存 TTL |
 
@@ -48,7 +50,7 @@
 | `package.json` | `0C20DDF4BFB4F7DA` | 1354 | `dsh.bundle.patch` + `engines.dsh >=0.2.0-rc.2`（单一下限）+ files 白名单 |
 | `scripts/check.mjs` | `116FD007C1CFCA5C` | 4375 | `pnpm check`：语法 + 包契约 + patch 契约 + `engines.dsh` 不得带下界之外的写法 |
 
-> 测试目录（`test/`）不参与发布白名单，但它是验收的一部分：`test/image.test.mjs`（14 例）、`test/plugin.test.mjs`（11 例）、`test/cache.test.mjs`（5）、`test/vision.test.mjs`（12）、`test/hide-tools.test.mjs`（11）、`test/live.test.mjs`（1，默认 skip）；`test/host-packages.mjs` + `test/host-loader.mjs` 是「从 dsh 安装解析宿主包」的测试基础设施（只用于测试，不发布）。
+> 测试目录（`test/`）不参与发布白名单，但它是验收的一部分：`test/cache.test.mjs`（6 例）、`test/image.test.mjs`（16）、`test/vision.test.mjs`（18）、`test/client.test.mjs`（5）、`test/plugin.test.mjs`（18）、`test/live.test.mjs`（1，默认 skip）；`test/host-packages.mjs` + `test/host-loader.mjs` 是「从 dsh 安装解析宿主包」的测试基础设施（只用于测试，不发布）。（旧 `test/hide-tools.test.mjs` 已随守卫删除。）
 
 ### 运行副本
 
@@ -89,11 +91,13 @@
 
 结论：只有 vLLM 系模板开关真正关掉思考；`reasoning_effort: "none"` 只缩短推理，**发它会造成"已关闭"的错觉**，因此不发送。`thinking: true` 时不发任何开关，交给端点默认。
 
-### 决策 6：在请求层隐藏官方 `read_image`
+### 决策 6：在请求层隐藏官方 `read_image`（已推翻，历史记录）
+
+> **已被推翻（2026-12-15）**：本节是 0.1.4 时的决策记录。声明过滤在对话主路径从未生效（options 冻结），执行守卫在 0.1.12–0.1.14 存在过；2026-12-15 用户裁决「不准动官方的东西、不准做拦截」，0.1.15 已整段删除（见 [README](README.md)「不碰官方的 `read_image`」与事故记录）。下文保留仅作溯源，**不得据此恢复拦截行为**。
 
 宿主的 `read_image`（`dsh-tool-fs`）始终注册，只在执行时校验路由模态；纯文本模型调用它只会得到一个 `[image omitted …]` 占位符。危害不只是 1120 字节 schema，而是模型会误以为它能看图、白调一轮。
 
-处理：`llm/stream` 里过滤 `options.tools`（`toolUpdate` 未声明时，声明就是取这个字段，见 `dsh-llm/lib/index.js:786-796`），再重入瀑布；`tools/pre-execute` 对同名调用拒绝并指向 `read_img`。**全程 fail-open**：任何异常都 `next()`。
+处理（历史）：`llm/stream` 里过滤 `options.tools`（`toolUpdate` 未声明时，声明就是取这个字段，见 `dsh-llm/lib/index.js:786-796`），再重入瀑布；`tools/pre-execute` 对同名调用拒绝并指向 `read_img`。**全程 fail-open**：任何异常都 `next()`。
 
 不做的事：不碰 `toolHistory`（用户明确不要求），不整体覆盖 preset（实验证明局部 patch 只改到顶层死条目，整体替换会把 40+ 插件削成 1 个）。
 
@@ -118,8 +122,8 @@
 
 | 级别 | 问题 | 修复 |
 |---|---|---|
-| P1 | `normalizeConfig` 把 `DEFAULTS.hideTools` 的数组引用直接返回，调用方 `push/sort` 会污染模块级默认值 | `DEFAULTS.hideTools` 冻结，normalize 每次都拷贝 |
-| P1 | README/HANDOFF 仍写「零 hook / 没有任何 hook」，与 0.1.4 新增的 `llm/stream` 隐藏器不符 | 改成「唯一例外是工具隐藏器」并在决策 6 说明 |
+| P1 | `normalizeConfig` 把 `DEFAULTS.hideTools` 的数组引用直接返回，调用方 `push/sort` 会污染模块级默认值 | `DEFAULTS.hideTools` 冻结，normalize 每次都拷贝（0.1.15 起 `hideTools` 字段已不存在，本行是历史记录） |
+| P1 | README/HANDOFF 仍写「零 hook / 没有任何 hook」，与 0.1.4 新增的 `llm/stream` 隐藏器不符 | 改成「唯一例外是工具隐藏器」并在决策 6 说明（0.1.15 起隐藏器已删除，例外的说法不复存在） |
 | P2 | `file://` 带主机名时抛裸 `ERR_INVALID_FILE_URL_HOST` | 包一层，输出 `read_img: 不支持的 file URL：…` |
 | P2 | 调用方 abort 被报成「超时」（`AbortError` 与 `TimeoutError` 共用文案） | 先判 `signal.aborted`，输出「已取消」 |
 | P2 | 媒体类型以扩展名优先，`.png` 实为 JPEG 时错标 | 改为魔数优先、扩展名兜底 |
@@ -152,7 +156,7 @@
 
 ### 改端点 / 换模型 / 换 key
 
-改 profile 的 `cordis.patch.yml` 里 `- id: read-img` 的 `config`，保存即热生效（loader 监听该文件）。**不需要**改源码、不需要重装。
+端点四字段（baseURL / apiKey / model / maxTokens）在插件页行配置里改，保存即热生效（下一次调用现读）；其余字段改 profile 的 `cordis.patch.yml` 里 `- id: read-img` 的 `config`。**不需要**改源码、不需要重装。
 
 ### 改代码并发版
 
@@ -175,8 +179,8 @@
 ## 7. 验收清单（接手时逐条打勾）
 
 - [ ] `pnpm check` 通过（含 `engines.dsh` 只有下限）
-- [ ] `pnpm test` 42/42
-- [ ] `pnpm test:plugin` 11/11（**不需要 `node_modules`**；找不到 dsh 时按提示设 `DSH_HOST_DIR`）
+- [ ] `pnpm test` 45/45
+- [ ] `pnpm test:plugin` 18/18（**不需要 `node_modules`**；找不到 dsh 时按提示设 `DSH_HOST_DIR`）
 - [ ] （可选）`pnpm test:live`：没设 `VISION_BASE` / `VISION_KEY` / `VISION_MODEL` 时应为 **1 skipped / exit 0**；设了则应 1/1
 - [ ] `dsh --profile web --dump-config` 里有 `- id: read-img` 且 config 完整
 - [ ] `dsh plugin --profile web why dsh-read-img` 有记录

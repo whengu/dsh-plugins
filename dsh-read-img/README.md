@@ -112,15 +112,15 @@ read_img(path, question?)
 - **多图批量**：一次一张。
 - **本地 OCR**：不内置任何 OCR，全部依赖配置的视觉端点。
 
-## 验证状态（0.1.6，2026-11-09，Windows + node 24.18.1）
+## 验证状态（0.1.15，2026-12-15，Windows + node 24.18.1）
 
 | 项 | 结果 |
 |---|---|
 | `pnpm check`（语法 + 包契约 + patch 契约 + `engines.dsh` 单一下限） | 通过，5 个 lib 文件 |
-| 离线用例 `pnpm test`（cache / image / vision / hide-tools，零依赖） | **42/42 通过** |
-| 插件用例 `pnpm test:plugin` | **11/11 通过**，无 `node_modules` 也能跑 |
+| 离线用例 `pnpm test`（cache / image / vision / client，零依赖） | **45/45 通过** |
+| 插件用例 `pnpm test:plugin` | **18/18 通过**，无 `node_modules` 也能跑 |
 | live 用例 `pnpm test:live` | 未配置 `VISION_BASE`/`VISION_KEY`/`VISION_MODEL` 时 **1 skipped / exit 0**；本次未打真实端点 |
-| 应用内探针（子智能体调用 `read_img`） | 0.1.5 时通过（绝对 / 相对 / 错误路径）；0.1.6 未重跑 |
+| 应用内探针（子智能体调用 `read_img`） | 0.1.5 时通过（绝对 / 相对 / 错误路径）；0.1.15 未重跑（待新会话验证） |
 | 上下文占用 | 1 个工具，schema 979 字节（约 250 tokens）；官方的 `read_image` 原样在场，本插件不碰它（见上节） |
 
 > **`pnpm test:plugin` 不需要 `node_modules`，也不需要软链**。`lib/index.js` 从宿主拿两个包（`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-tools`），而插件自身不依赖它们；测试用 `test/host-packages.mjs` 在本机找已安装的 dsh，把这两个裸标识符别名到该安装里的真实文件（`test/host-loader.mjs` 是解析钩子），所以 `lib/` 一行不用改、也不新增依赖。查找顺序：`DSH_HOST_DIR`（指向已安装的 `@deepseek-ai/dsh` 包目录）→ node 自己的全局模块目录 → PATH 各条目下的模块目录。找不到就**直接失败**并打印查过哪些路径，不会静默跳过。
@@ -137,7 +137,7 @@ node --test test/live.test.mjs          # 无 provider 配置 -> 1 skipped / exi
 
 ## 安装
 
-跨插件铁律（只从 tarball 安装、`dist/` 不可覆盖不可删、禁止目录 / `link:` 安装等）见仓库根 [INSTALL.md](../INSTALL.md)——本文件不复述，只放本插件自己的命令。0.1.7 起本插件**有浏览器半边**：装完或升级后要**刷新页面**，插件页的**配置**入口才会出现；宿主 JS 换新则必须**重启 Host** 才加载新代码（[§15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)）。
+跨插件铁律（只从 tarball 安装、`dist/` 不可覆盖不可删、禁止目录 / `link:` 安装等）见仓库根 [INSTALL.md](../INSTALL.md)——本文件不复述，只放本插件自己的命令。0.1.7 起本插件**有浏览器半边**：装完或升级后要**刷新页面**，插件页的**配置**入口才会出现；宿主 JS 换新是否即时生效以新会话探测为准（[§15.1](../INSTALL.md#151-重载与重启官方明文决定改完要不要重启)），探不到再重启 Host。
 
 ### 打包前检查（只读源码，不碰 profile）
 

@@ -312,7 +312,7 @@ test("reader: a cache hit still reports the path the caller asked for", async ()
   assert.equal(calls.length, 1, "same bytes must share one vision call");
 });
 
-test("apply: a disabled plugin registers neither the tool nor the hider", () => {
+test("apply: a disabled plugin registers no tool and no listeners", () => {
   const registered = [];
   const events = [];
   const ctx = {
