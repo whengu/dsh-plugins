@@ -34,7 +34,7 @@ import { pathToFileURL } from 'node:url'
 const HOST_PACKAGE = '@deepseek-ai/dsh'
 
 /** Bare specifiers `lib/index.js` imports from the host. */
-const HOST_MODULES = ['@deepseek-ai/dsh-tools']
+const HOST_MODULES = ['@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery']
 
 /** Every node_modules directory a global install may have put them in. */
 function globalModuleRoots() {

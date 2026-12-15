@@ -636,3 +636,42 @@ test("shipped switches: apply() without a second argument silences the poll remi
   const wait = await p.run(exec("wait_agent"), okText('{"timedOut":true}'));
   assert.equal(injected(wait.decision).length, 1, "出厂 wait: true —— 等待仍注入");
 });
+
+// --- GUI switches: volatile Config fields are read fresh on every call ---
+
+test("volatile config: flipping the saved value flips the next decision without re-apply", async () => {
+  // Mirrors the plugins-page save path: the Config field is a reference
+  // whose get() answers the current saved value. The plugin must not
+  // cache it at activation — a page save applies to the next call.
+  let savedPoll = false;
+  let savedWait = true;
+  const volatileRef = (read) => ({ get: read });
+  const p = mount({
+    remindOnPoll: volatileRef(() => savedPoll),
+    remindOnWait: volatileRef(() => savedWait),
+  });
+  const agent = {};
+
+  const pollOff = await p.run(exec("list_agents", agent), okText("sub-1: running"));
+  assert.deepEqual(injected(pollOff.decision), [], "poll saved off: no reminder");
+  const waitOn = await p.run(exec("wait_agent", agent), okText('{"timedOut":true}'));
+  assert.equal(injected(waitOn.decision).length, 1, "wait saved on: reminder injected");
+
+  // Same mounted plugin, no re-apply: a page save flips both.
+  savedPoll = true;
+  savedWait = false;
+  await p.beginStep(agent);
+  const pollOn = await p.run(exec("list_agents", agent), okText("sub-1: running"));
+  assert.equal(injected(pollOn.decision).length, 1, "poll saved on after the flip: reminder injected");
+  const waitOff = await p.run(exec("wait_agent", agent), okText('{"timedOut":true}'));
+  assert.deepEqual(injected(waitOff.decision), [], "wait saved off after the flip: no reminder");
+});
+
+test("volatile config: plain booleans work and undefined fields fall back to shipped defaults", async () => {
+  const p = mount({ remindOnWait: false });
+  const agent = {};
+  const poll = await p.run(exec("list_agents", agent), okText("sub-1: running"));
+  assert.deepEqual(injected(poll.decision), [], "remindOnPoll absent: shipped false");
+  const wait = await p.run(exec("wait_agent", agent), okText('{"timedOut":true}'));
+  assert.deepEqual(injected(wait.decision), [], "remindOnWait plain false: silenced");
+});

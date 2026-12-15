@@ -13,7 +13,7 @@
 2. **调用等待工具**（`wait_agent` 调用后）
    > 不要反复调用 wait_agent，完成通知会自动送达。
 
-**开关**（`lib/index.js` 的 `SWITCHES`）：`poll`（查看）= **false**、`wait`（等待）= **true**。**只在代码里**——插件不导出 `Config`，`apply()` 没有配置通道，包内 `cordis.patch.yml` 只描述行，profile patch 覆盖不了。改开关 = 改 `SWITCHES` 并发新版本；这是需求方的硬要求（不让任何配置文件参与）。
+**开关**：出厂值 `poll`（查看）= **false**、`wait`（等待）= **true**，在插件页「侧栏 → 插件 → dsh-subagent-wait-reminder → 行 → 配置」里以两个复选框改（`lib/client.js` 配置页，字段 `remindOnPoll` / `remindOnWait`，均为 `Config` 的 `volatile()` 字段）。保存后下一次提醒判定即生效，不用重启。未在页面保存过时，代码里的 `SWITCHES`（`lib/index.js`）即出厂值、是唯一回落源。包内 `cordis.patch.yml` 只描述行，不承载开关值。
 
 **派发子智能体（`subagent` / `subagent_fork`）不注入**：派发不是轮询，每次委派都塞一条提醒只是模型要多读一段噪音。判据是「本插件只为解决模型反复轮询」（2026-12-10 用户裁决）；0.2.2 及更早版本在派发后也注入，那种行为连同它的检测兜底（匹配 `started subagent ` 渲染文本）已在 0.2.3 一并删除。
 
@@ -236,6 +236,7 @@ dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 
 
 ## 版本
 
+- 0.2.8 — **两个开关上页面**（用户改判，推翻 0.2.6 的「代码唯一通道」）：`Config` 重新引入两个 `volatile()` 布尔字段（`remindOnPoll` 默认 false、`remindOnWait` 默认 true，均由 `SWITCHES` 派生），新增浏览器半边 `lib/client.js`（插件行配置页，双语复选框，保存下一次判定生效）；`apply()` 每次监视调用现读开关，不再激活时冻结。行为默认不变，用例 47 → 54。经独立代码评审 PASS（零缺陷）。
 - 0.2.7 — **宿主形状漂移加固**（质量审查跟进）：两个 handler 在调 `next()` 之前不再因 `exec`/`result`/pre-step payload 为空而抛错挡住整条链；下游返回 `block` 时不注入提醒也不占闩；latch 的清除仍以 pre-step 为主、另加 10 分钟时间兜底（宿主哪天换了 agent 身份语义也不会终身静默）；`interrupt_agent` 在 resolve 后复检调用方信号，已中止就不发出迟到的中断。用例 42 → 47。
 - 0.2.6 — **彻底去掉配置通道**。删除 `Config` 导出与 `@deepseek-ai/schemastery` 依赖（peer / dev 一并去掉），`apply()` 的第二个参数降级为测试接缝（生产路径上 cordis 没有 schema 可校验，也就传不进值）。开关值只剩 `SWITCHES`（`poll: false`, `wait: true`），改值必须改代码发版，任何 patch 或配置文件都无法覆盖。行为不变，用例仍 42。
 - 0.2.5 — **开关值从 bundle patch 移进代码**。`DEFAULTS`（`poll: false`, `wait: true`）成为唯一事实源：`Config` 的默认值由它派生，`apply(ctx, config)` 缺 key 时也回落到它，`cordis.patch.yml` 恢复成纯行描述（不再带 `config`）。行为不变——`poll` 关、`wait` 开。用例仍 42。

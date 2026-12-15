@@ -107,25 +107,69 @@
 import { randomUUID } from 'node:crypto'
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import z from '@deepseek-ai/schemastery'
 
 /** Stable plugin id for the Loader row. */
 export const name = 'subagent-wait-reminder'
 
 /**
- * The two reminder switches — the one place they live, and the only channel
- * that sets them.
+ * The two reminder switches' shipped defaults.
  *
  * `poll` is off: the status check fires often and its reminder was the noisy one
  * (user decision 2026-12-10). `wait` stays on: repeated waits that park the turn
  * are the failure that action exists for.
  *
- * There is deliberately **no** `Config` schema and no config-file channel. The
- * value that ships is the value a reader of this file sees; changing it means
- * editing this object and shipping a new version. A patch row cannot override it,
- * so no profile file can silently disagree with the code — which is exactly the
- * failure the user rejected twice ("不要把配置写到 cordis.patch.yml 里面").
+ * Since 2026-12-15 (user decision, reversing the earlier code-only rule) both
+ * switches are also editable on the plugins page: the `Config` fields below are
+ * `volatile()` (exactly the fields the settings form projects), and
+ * `lib/client.js` contributes the row configuration page. A page save touches
+ * the profile's settings overlay through the settings service — nobody edits
+ * `cordis.patch.yml` by hand for this, and the shipped defaults here remain
+ * the fallback whenever no saved value exists. Values are read fresh on
+ * every watched call (`readSwitches`), never cached at activation, so a
+ * save takes effect on the next reminder decision.
  */
 export const SWITCHES = Object.freeze({ poll: false, wait: true })
+
+/** Row configuration schema: the two switches as page-editable volatile fields. */
+export const Config = z.object({
+  remindOnPoll: z.boolean().default(SWITCHES.poll).volatile(),
+  remindOnWait: z.boolean().default(SWITCHES.wait).volatile(),
+})
+
+/**
+ * Read one possibly-volatile config value: a `volatile()` field arrives as
+ * a reference whose `get()` answers the current saved value; a plain value
+ * (tests, hand-built configs) is taken as-is.
+ * @param value - the raw config entry.
+ * @param fallback - shipped default when the entry resolves to undefined.
+ * @returns the entry as a strict boolean.
+ */
+function readVolatileBoolean(value, fallback) {
+  const resolved = value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+  return resolved === undefined ? fallback === true : resolved === true
+}
+
+/**
+ * Resolve the effective switches from whatever `apply` was handed:
+ * a cordis `Config` object (volatile fields `remindOnPoll`/`remindOnWait`),
+ * a plain test-seam object (`poll`/`wait`), or nothing (shipped defaults).
+ * @param source - config object, plain switches, or undefined.
+ * @returns {{ poll: boolean, wait: boolean }}
+ */
+function readSwitches(source) {
+  if (source === null || typeof source !== 'object') return { ...SWITCHES }
+  if ('remindOnPoll' in source || 'remindOnWait' in source) {
+    return {
+      poll: readVolatileBoolean(source.remindOnPoll, SWITCHES.poll),
+      wait: readVolatileBoolean(source.remindOnWait, SWITCHES.wait),
+    }
+  }
+  return {
+    poll: (source.poll ?? SWITCHES.poll) === true,
+    wait: (source.wait ?? SWITCHES.wait) === true,
+  }
+}
 
 /**
  * Required services: the tool registry for the interrupt tool, and the subagent
@@ -288,20 +332,18 @@ function registerInterruptTool(ctx) {
  *
  * @param ctx - the plugin context.
  */
-export function apply(ctx, switches = SWITCHES) {
+export function apply(ctx, config) {
   // The tool comes first: a failed registration must surface before any
   // listener is wired, so a half-activated plugin is never mistaken for work.
   registerInterruptTool(ctx)
 
   /**
-   * Which watched actions inject. `switches` exists only so tests can exercise
-   * both directions — no config schema is exported, so cordis has no channel to
-   * pass a value here in production and this always resolves to `SWITCHES`.
+   * Which watched actions inject, resolved fresh on every watched call:
+   * in production `config` is the cordis-resolved `Config` whose volatile
+   * fields answer the plugins-page values; tests pass a plain switches
+   * object through the same seam. Reading per call (instead of caching
+   * at activation) is what makes a page save effective without reload.
    */
-  const enabled = {
-    poll: (switches?.poll ?? SWITCHES.poll) === true,
-    wait: (switches?.wait ?? SWITCHES.wait) === true,
-  }
 
   /**
    * Action kinds already announced for an agent within its current step, each
@@ -321,7 +363,7 @@ export function apply(ctx, switches = SWITCHES) {
     const downstream = await next()
     // Switched off means no reminder at all — not a reminder deferred to the
     // next step, and not a latched entry that would suppress a later one.
-    if (action === null || !enabled[action]) return downstream
+    if (action === null || !readSwitches(config)[action]) return downstream
     // A downstream block rejects this call after the fact; reminding about a
     // call that will not stand both confuses and spends the latch.
     if (downstream?.kind === 'block') return downstream

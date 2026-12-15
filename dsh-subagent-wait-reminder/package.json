@@ -1,12 +1,13 @@
 {
   "name": "dsh-subagent-wait-reminder",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Registers the interrupt_agent tool that dsh turned off by default, and injects a short system-reminder after a subagent status check or a wait_agent call: the completion notice arrives by itself, so keep working or end the turn. The status-check reminder also points at interrupt_agent.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -17,10 +18,14 @@
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5",
+    "@deepseek-ai/schemastery": "*"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
       "optional": true
     }
   },
@@ -28,14 +33,18 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
     }
   },
   "scripts": {
-    "check": "node --check lib/index.js && node --test --test-isolation=none test/reminder.test.mjs test/interrupt.test.mjs",
-    "test": "node --test --test-isolation=none test/reminder.test.mjs test/interrupt.test.mjs"
+    "check": "node --check lib/index.js && node --check lib/client.js && node --test --test-isolation=none test/reminder.test.mjs test/interrupt.test.mjs test/client.test.mjs",
+    "test": "node --test --test-isolation=none test/reminder.test.mjs test/interrupt.test.mjs test/client.test.mjs"
   },
   "files": [
     "lib/index.js",
+    "lib/client.js",
     "cordis.patch.yml",
     "README.md"
   ],
