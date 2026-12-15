@@ -6,10 +6,11 @@
  * file contains through this tool. No prompt rewriting, no message
  * rewriting, no bridge, no UI.
  *
- * The single opt-out exception is the tool gate (`hideTools`): it refuses
- * named tools at execution time when the current route cannot use them
- * (capability-scoped; declarations are left alone — the host owns those).
- * It fails open on unexpected shapes and is disabled by an empty list.
+ * Scope rule (user decision 2026-12-15): this plugin ONLY adds its own
+ * `read_img` tool. It does not hide, filter, gate, or otherwise touch
+ * the host's `read_image` (or any other host tool) — no declaration
+ * filtering, no execution interception. The host's own tool handles its
+ * own route capability internally.
  */
 
 import { createHash } from "node:crypto";
@@ -18,12 +19,6 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { LruCache } from "./cache.js";
 import { readImageFile, toTarget } from "./image.js";
 import { callVision } from "./vision.js";
-import {
-  createCapabilityQuery,
-  DEFAULT_CAPABILITY_TIMEOUT_MS,
-  installToolHider,
-  resolveLlmService,
-} from "./hide-tools.js";
 
 export const name = "dsh-read-img";
 
@@ -40,7 +35,6 @@ export const DEFAULTS = Object.freeze({
   timeoutMs: 120_000,
   maxImageBytes: 10 * 1024 * 1024,
   thinking: false,
-  hideTools: Object.freeze(["read_image"]),
   prompt: "详细描述这张图片的内容；如果图中有文字，逐字转录。",
 });
 
@@ -86,8 +80,6 @@ export const Config = z.object({
    * budget (and can return empty content when maxTokens runs out).
    */
   thinking: z.boolean().default(DEFAULTS.thinking),
-  /** Tool names refused at execution when the current route lacks the capability (declarations are not filtered). */
-  hideTools: z.array(z.string()).default(DEFAULTS.hideTools),
   /** Instruction used when the caller supplies no question. */
   prompt: z.string().default(DEFAULTS.prompt),
 });
@@ -112,11 +104,6 @@ export function normalizeConfig(config) {
     timeoutMs: Number(pick("timeoutMs")),
     maxImageBytes: Number(pick("maxImageBytes")),
     thinking: pick("thinking") === true,
-    // Always a fresh array: callers may sort or splice it, and the module-level
-    // default must not be aliased into a live config.
-    hideTools: Array.isArray(raw.hideTools)
-      ? raw.hideTools.filter((n) => typeof n === "string" && n.length > 0)
-      : [...DEFAULTS.hideTools],
     prompt: String(pick("prompt")),
   };
   assertIntInRange(normalized.maxTokens, "maxTokens", 1, 1_000_000);
@@ -296,58 +283,16 @@ export function createReader({ getConfig, cache, fetchImpl, readFileImpl }) {
 }
 
 /**
- * Visibility switch for `read_img` (code constant, by user decision
- * 2026-12-14: the host's own `read_image` declaration cannot be hidden,
- * so ours stays resident alongside it). `false` = always visible;
- * `true` restores the 0.1.13 behavior of hiding it on routes whose model
- * can view images natively. Flipping requires a code edit + repack +
- * host restart — same lifetime as every code constant in this plugin,
- * deliberately not wired to any profile config surface.
- */
-export const READ_IMG_VISIBILITY = Object.freeze({ hideOnCapable: false });
-
-/**
- * Register the single tool.
+ * Register the single tool. Unconditional: no step-time condition, no
+ * capability lookup — the tool is simply always present when the row is
+ * enabled (user decision 2026-12-15: only add our own tool, touch
+ * nothing of the host's).
  * @param {any} ctx - cordis context carrying the `tools` service.
  * @param {() => ReturnType<typeof normalizeConfig>} getConfig
- * @param {(provider: string, model: string, signal?: AbortSignal) => Promise<string>} [capabilityQuery]
- *   Shared capability lookup for the step-time `when` visibility condition.
- * @param {{ hideOnCapable?: boolean }} [visibility] - test seam; production uses READ_IMG_VISIBILITY.
  */
-export function registerReadImg(ctx, getConfig, capabilityQuery, visibility = READ_IMG_VISIBILITY) {
+export function registerReadImg(ctx, getConfig) {
   const cache = new LruCache(CACHE_LIMIT);
   const read = createReader({ getConfig, cache });
-
-  // Step-time visibility: resident by default (READ_IMG_VISIBILITY).
-  // With hideOnCapable enabled, a route that can view images natively
-  // keeps this tool out of the declaration (and dispatch); everywhere
-  // else it participates. The condition must never reject — a rejection
-  // fails step preparation in the host resolver — so every failure path
-  // shows the tool (fail-open visibility; the dangerous direction would
-  // be hiding the only image path on a route that needs it).
-  const when = async (context) => {
-    try {
-      // Resident by default (READ_IMG_VISIBILITY): no capability lookup at
-      // all on this path, so a broken lookup can never hide the tool.
-      if (visibility?.hideOnCapable !== true) return true;
-      const selection = context?.modelSelection;
-      const provider = selection?.provider;
-      const model = selection?.model;
-      if (
-        typeof provider !== "string" ||
-        provider === "" ||
-        typeof model !== "string" ||
-        model === "" ||
-        typeof capabilityQuery !== "function"
-      ) {
-        return true;
-      }
-      const outcome = await capabilityQuery(provider, model, context?.signal);
-      return outcome !== "capable";
-    } catch {
-      return true;
-    }
-  };
 
   ctx.tools.register(
     defineTool({
@@ -383,7 +328,6 @@ export function registerReadImg(ctx, getConfig, capabilityQuery, visibility = RE
         return read(args, exec);
       },
     }),
-    { when },
   );
 }
 
@@ -398,26 +342,11 @@ export function apply(ctx, config) {
   // re-activate the row for a volatile write. Same shape as the shipped
   // providers, whose option closures call `.get()` per use.
   const getConfig = () => normalizeConfig(liveConfig(config));
-  // One capability query shared by the execution guard and the read_img
-  // visibility condition. The llm service is resolved at call time from
-  // whichever captured context can see it (inject order is not
-  // guaranteed); resolveLlmService tries the inject-free store read
-  // first on each candidate context.
-  let llmCtx;
-  let toolCtxRef;
-  const capabilityQuery = createCapabilityQuery(
-    () =>
-      resolveLlmService(llmCtx) ?? resolveLlmService(toolCtxRef) ?? resolveLlmService(ctx),
-    DEFAULT_CAPABILITY_TIMEOUT_MS,
-  );
+  // The one and only thing this plugin does: register its own tool.
+  // No llm injection, no listeners on host events, nothing that touches
+  // the host's tools (user decision 2026-12-15).
   ctx.inject(["tools"], (toolCtx) => {
-    toolCtxRef = toolCtx;
     if (!getConfig().enabled) return;
-    registerReadImg(toolCtx, getConfig, capabilityQuery);
-  });
-  ctx.inject(["llm"], (injectedCtx) => {
-    llmCtx = injectedCtx;
-    if (!getConfig().enabled) return;
-    installToolHider(injectedCtx, getConfig, { capabilityQuery });
+    registerReadImg(toolCtx, getConfig);
   });
 }

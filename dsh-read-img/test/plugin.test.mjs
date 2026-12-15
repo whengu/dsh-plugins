@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { LruCache } from "../lib/cache.js";
 import { readImageFile } from "../lib/image.js";
 import { registerHostModules } from "./host-packages.mjs";
-import { createCapabilityQuery, installToolHider, resolveLlmService } from "../lib/hide-tools.js";
 
 // `lib/index.js` imports `@deepseek-ai/schemastery` and `@deepseek-ai/dsh-tools`,
 // which dsh supplies at runtime and this package does not depend on. A clean
@@ -74,20 +73,13 @@ test("normalizeConfig: fills defaults and keeps explicit values", () => {
   assert.equal(normalized.enabled, true);
   assert.equal(normalized.maxTokens, 20_000);
   assert.equal(normalized.thinking, false);
-  assert.deepEqual(normalized.hideTools, ["read_image"]);
-  assert.equal(normalized.hideTools === DEFAULTS.hideTools, false, "defaults must not be aliased");
-  assert.equal(Object.isFrozen(DEFAULTS.hideTools), true, "the shared default array is frozen");
+  assert.equal("hideTools" in normalized, false, "the hide-list config is gone (scope rule 2026-12-15)");
 
   const custom = normalizeConfig({ model: "x/vision", maxTokens: 99, enabled: false, thinking: true });
   assert.equal(custom.model, "x/vision");
   assert.equal(custom.maxTokens, 99);
   assert.equal(custom.enabled, false);
   assert.equal(custom.thinking, true);
-
-  const noHide = normalizeConfig({ hideTools: [] });
-  assert.deepEqual(noHide.hideTools, []);
-  const filtered = normalizeConfig({ hideTools: ["read_image", "", 42] });
-  assert.deepEqual(filtered.hideTools, ["read_image"]);
 });
 
 test("normalizeConfig: rejects unusable numbers and blank required strings", () => {
@@ -338,134 +330,16 @@ test("apply: a disabled plugin registers neither the tool nor the hider", () => 
 
   apply(ctx, { enabled: true });
   assert.equal(registered.length, 1);
-  assert.deepEqual(events.sort(), ["tools/pre-execute"]);
+  assert.deepEqual(events, [], "the plugin registers NO listeners — it only adds its own tool");
 });
 
-// --- read_img step-time visibility (DESIGN-2026-12-13-readimg-visibility) ---
+// --- Scope rule (2026-12-15): only add our own tool, touch nothing host-side ---
 
-function fakeLlm({ modalities = ["text"], error, hang = false } = {}) {
-  const calls = [];
-  return {
-    calls,
-    async resolveModelInfo(provider, model) {
-      calls.push({ provider, model });
-      if (hang) return new Promise(() => {});
-      if (error !== undefined) throw error;
-      return { inputModalities: modalities };
-    },
-  };
-}
-
-/** Register read_img against a fake tools service; return the when condition. */
-function registerWithQuery(query, visibility = { hideOnCapable: true }) {
+test("registration is unconditional: no when condition, no capability query", () => {
   const { ctx, registered, registeredOptions } = fakeCtx();
-  registerReadImg(ctx, () => config(), query, visibility);
+  registerReadImg(ctx, () => config());
   assert.equal(registered.length, 1);
   assert.equal(registered[0].name, TOOL_NAME);
-  assert.equal(typeof registeredOptions[0]?.when, "function", "registration carries a when condition");
-  return { when: registeredOptions[0].when, definition: registered[0] };
-}
-
-const sel = (provider = "p", model = "m") => ({ modelSelection: { provider, model } });
-
-test("visibility: default is resident — capable route still shows read_img and never queries", async () => {
-  // User decision 2026-12-14: with the native declaration unhideable, ours
-  // stays resident too. Default (no visibility arg) must short-circuit.
-  const llm = fakeLlm({ modalities: ["text", "image"] });
-  const { ctx, registered, registeredOptions } = fakeCtx();
-  registerReadImg(ctx, () => config(), createCapabilityQuery(() => llm));
-  assert.equal(registered.length, 1);
-  assert.equal(await registeredOptions[0].when(sel()), true);
-  assert.equal(llm.calls.length, 0, "resident path performs no capability lookup");
-});
-
-test("visibility: capable route hides read_img (when === false); description drops the false premise", async () => {
-  const llm = fakeLlm({ modalities: ["text", "image"] });
-  const { when, definition } = registerWithQuery(createCapabilityQuery(() => llm));
-  assert.equal(await when(sel()), false);
-  assert.doesNotMatch(definition.description, /chat model itself cannot view images/);
-});
-
-test("visibility: text-only, lookup failure, and undefined modalities all keep read_img visible", async () => {
-  for (const llm of [
-    fakeLlm({ modalities: ["text"] }),
-    fakeLlm({ error: new Error("catalog down") }),
-    fakeLlm({ modalities: undefined }),
-  ]) {
-    const { when } = registerWithQuery(createCapabilityQuery(() => llm));
-    assert.equal(await when(sel()), true);
-  }
-});
-
-test("visibility: a missing selection shows the tool without querying", async () => {
-  const llm = fakeLlm({ modalities: ["text", "image"] });
-  const { when } = registerWithQuery(createCapabilityQuery(() => llm));
-  assert.equal(await when({}), true);
-  assert.equal(await when({ modelSelection: { provider: "p" } }), true);
-  assert.equal(await when({ modelSelection: { provider: "", model: "m" } }), true);
-  assert.equal(llm.calls.length, 0);
-});
-
-test("visibility: when never rejects — hanging lookup times out to visible", async () => {
-  const llm = fakeLlm({ hang: true });
-  const { when } = registerWithQuery(createCapabilityQuery(() => llm, 50));
-  const started = Date.now();
-  assert.equal(await when(sel()), true);
-  assert.ok(Date.now() - started < 2_000, "bounded by the race timeout, not the hang");
-});
-
-test("visibility: real cordis ctx shape — throwing llm getter, get() answers (C1/N1)", async () => {
-  const capable = fakeLlm({ modalities: ["text", "image"] });
-  const proxyLikeCtx = {
-    get llm() {
-      throw new Error('cannot get property "llm" without inject');
-    },
-    get: (name) => (name === "llm" ? capable : undefined),
-  };
-  const { when } = registerWithQuery(createCapabilityQuery(() => resolveLlmService(proxyLikeCtx)));
-  assert.equal(await when(sel()), false, "get-first resolution reaches the service despite the throwing getter");
-
-  const missingCtx = {
-    get llm() {
-      throw new Error('cannot get property "llm" without inject');
-    },
-    get: () => undefined,
-  };
-  const shown = registerWithQuery(createCapabilityQuery(() => resolveLlmService(missingCtx)));
-  assert.equal(await shown.when(sel()), true, "no service anywhere: fail-open visible");
-});
-
-test("visibility + guard share one query instance (concurrent same-route = one lookup)", async () => {
-  let release;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
-  const llm = fakeLlm({ modalities: ["text", "image"] });
-  const countingLlm = {
-    async resolveModelInfo(provider, model) {
-      await gate;
-      return llm.resolveModelInfo(provider, model);
-    },
-  };
-  const shared = createCapabilityQuery(() => countingLlm);
-
-  const listeners = new Map();
-  installToolHider(
-    {
-      on: (event, handler) => listeners.set(event, handler),
-      logger: { warn() {} },
-    },
-    () => ({ hideTools: ["read_image"] }),
-    { capabilityQuery: shared },
-  );
-  const guard = listeners.get("tools/pre-execute");
-  const { when } = registerWithQuery(shared);
-
-  const agent = { session: { requestHeader: () => ({ config: { provider: "p", model: "m" } }) } };
-  const guardPromise = guard({ name: "read_image", agent }, () => "next");
-  const whenPromise = when(sel());
-  release();
-  assert.equal(await guardPromise, "next", "capable route: guard allows read_image");
-  assert.equal(await whenPromise, false, "capable route: read_img hidden");
-  assert.equal(llm.calls.length, 1, "one shared lookup served both decisions");
+  assert.equal(registeredOptions[0]?.when, undefined, "no step-time condition on our own registration");
+  assert.doesNotMatch(registered[0].description, /chat model itself cannot view images/);
 });

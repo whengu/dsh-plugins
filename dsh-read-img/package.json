@@ -1,6 +1,6 @@
 {
   "name": "dsh-read-img",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "private": true,
   "description": "One tool for DeepSeek Harness: read a local image file with an external OpenAI-compatible vision model. Its endpoint, model and budget are configured on the plugins page.",
   "type": "module",
@@ -26,7 +26,7 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test test/cache.test.mjs test/image.test.mjs test/vision.test.mjs test/hide-tools.test.mjs test/client.test.mjs",
+    "test": "node --test test/cache.test.mjs test/image.test.mjs test/vision.test.mjs test/client.test.mjs",
     "test:plugin": "node --test test/plugin.test.mjs",
     "test:live": "node --test test/live.test.mjs",
     "pack": "pnpm pack --pack-destination dist"
@@ -35,7 +35,6 @@
     "lib/index.js",
     "lib/cache.js",
     "lib/client.js",
-    "lib/hide-tools.js",
     "lib/image.js",
     "lib/vision.js",
     "cordis.patch.yml",
