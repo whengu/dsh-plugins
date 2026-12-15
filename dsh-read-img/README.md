@@ -130,7 +130,7 @@ read_img(path, question?)
 
 ```powershell
 node scripts/check.mjs
-node --test test/cache.test.mjs test/image.test.mjs test/vision.test.mjs test/hide-tools.test.mjs
+node --test test/cache.test.mjs test/image.test.mjs test/vision.test.mjs test/client.test.mjs
 node --test test/plugin.test.mjs        # 干净 checkout 也能跑
 node --test test/live.test.mjs          # 无 provider 配置 -> 1 skipped / exit 0
 ```
