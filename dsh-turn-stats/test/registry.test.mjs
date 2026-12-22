@@ -18,8 +18,10 @@
  * user's open session.
  *
  * Nothing is stubbed except the Session itself: the registry only ever touches
- * `header`, `inheritedEventCount`, `seq`, `snapshotEvents` and `eventAt`, and the
- * seq/offset types are branded numbers at runtime.
+ * `header`, `inheritedEventCount`, `seq`, `snapshotEvents` and `eventAt` (plus
+ * `readonlyView()` from 0.3.0 on, whose `getState/getStates` forward to the
+ * real `ctx.sessionData`), and the seq/offset types are branded numbers at
+ * runtime.
  */
 
 import test from "node:test";
@@ -29,14 +31,16 @@ import { registerHostModules } from "./host-packages.mjs";
 
 const entries = registerHostModules();
 const { Context } = await import(/* @vite-ignore */ entries["@deepseek-ai/cordis"]);
+const { SessionDataService } = await import(/* @vite-ignore */ entries["@deepseek-ai/dsh-session-data"]);
 const { SessionProjectionRegistry } = await import(/* @vite-ignore */ entries["@deepseek-ai/dsh-session-projection"]);
 const { apply } = await import("../lib/index.js");
 const { TURN_STATS_KEY, turnStatsView, initialTurnStatsState, turnStatsProjectionDefinition } = await import("../lib/turn-stats.js");
 
 /** A committed-log stand-in carrying exactly what the registry reads. */
-function fakeSession() {
+function fakeSession(ctx) {
   const log = [];
-  return {
+  let view;
+  const session = {
     header: { id: "ses_integration", cwd: process.cwd() },
     inheritedEventCount: 0,
     get seq() {
@@ -50,12 +54,33 @@ function fakeSession() {
       log.push(row);
       return row;
     },
+    // 0.3.0 起投影注册表按 `session.readonlyView()` 的视图对象读取 sessionData 状态：
+    // 单元格以这个对象为键，所以同一会话必须每次返回同一个视图。
+    readonlyView() {
+      if (view !== undefined) return view;
+      view = {
+        header: session.header,
+        inheritedEventCount: 0,
+        get seq() {
+          return log.length;
+        },
+        snapshotEvents: (from = 0, to = log.length) => log.slice(Number(from), Number(to)),
+        eventAt: (seq) => log[Number(seq)],
+        getState: (key) => ctx.sessionData.getState(view, key),
+        getStates: (keys) => ctx.sessionData.getStates(view, keys),
+      };
+      return view;
+    },
   };
+  return session;
 }
 
 /** Assemble a context with the host registry installed and our plugin applied. */
 async function assemble() {
   const ctx = new Context();
+  // 0.3.0 起投影注册表自带 `sessionData` 注入：没有 provider 时它不激活，
+  // register() 会读 `this.ctx.sessionData.register` 而抛错。测试里挂真服务。
+  new SessionDataService(ctx);
   const registry = new SessionProjectionRegistry(ctx);
   await apply(ctx);
   return { ctx, registry };
@@ -70,14 +95,14 @@ test("the host half registers its unit on a real context without throwing", asyn
   // is cordis' traceable proxy around the service, not the instance, so identity
   // is not the assertion — the surface and the registered key are.
   assert.equal(typeof ctx.sessionProjections.snapshot, "function", "宿主半边没拿到 sessionProjections 服务面");
-  const snapshot = registry.snapshot(fakeSession(), [TURN_STATS_KEY]);
+  const snapshot = registry.snapshot(fakeSession(ctx), [TURN_STATS_KEY]);
   assert.deepEqual(Object.keys(snapshot.values), [TURN_STATS_KEY], "注册成功但快照里没有这个 key，客户端永远读不到");
   assert.equal(snapshot.values[TURN_STATS_KEY], null, "空会话的线格式必须是 null，不是缺席、不是抛错");
 });
 
 test("figures published through the wire equal the fold's own view", async () => {
   const { ctx, registry } = await assemble();
-  const session = fakeSession();
+  const session = fakeSession(ctx);
   const publish = (event) => ctx.emit("session/event", session, session.append(event));
 
   publish({ type: "turn/start", time: 900, data: { turn: 1 } });
@@ -134,7 +159,7 @@ test("figures published through the wire equal the fold's own view", async () =>
 
 test("the change feed fires on each settled call and not on events that change nothing", async () => {
   const { ctx, registry } = await assemble();
-  const session = fakeSession();
+  const session = fakeSession(ctx);
   const seen = [];
   // Signature is (session, key, value, seq) — one call per changed unit.
   registry.onChanged((_session, key, value) => {

@@ -8,26 +8,26 @@
 
 **一句话**：DSH Web GUI 输入框下方的**只读**能力条（`conversation.composer.dock` 槽位）。收起态显示 `skill | N | MCP | N`——本会话可见的 skill 数量、MCP 注册的工具总数；点击整行展开浮动明细面板（skill 清单、每个已连接 MCP 服务器的工具数与工具名、Loader 行 phase、资源插件、插件包）。
 
-**问题起源**（用户原话：「不要现在就是盲盒, 我啥也看不到」）：GUI 默认不显示当前会话到底有哪些生效的 skill 和 MCP。浏览器没有 MCP 状态 Remote，唯一可观测事实是**工具注册表**（`mcp__<server>__<tool>` 命名），所以本包带宿主半边读 `ctx.tools.schemas()`，经自己的 Fetch 路由发给浏览器。
+**问题起源**（用户原话：「不要现在就是盲盒, 我啥也看不到」）：GUI 默认不显示当前会话到底有哪些生效的 skill 和 MCP。浏览器没有 MCP 状态 Remote，唯一可观测事实是**工具注册表**（`mcp__<server>__<tool>` 命名），所以本包带宿主半边读工具注册表（当年是 `ctx.tools.schemas()`；升级指南 `v0.2.3-alpha.2` 的 `tool-registry-roots` 条目说明该 API 已移除，现用 `ctx.tools.getAll()`），经自己的 Fetch 路由发给浏览器。
 
 **已证实的效果**：页面实测收起态 `skill | 22 | MCP | 29`，明细展开/收起、29 个工具名列出、MCP 故障弹窗触发与关闭均实测通过（2026-10-28）。
 
 ## 2. 当前状态快照
 | 项 | 状态 |
 |---|---|
-| 安装 | `web` profile：**0.18.14**（2026-12-12 装入；审查跟进版，装后保持**禁用**——不在 `dsh.profile.bundles`，用户决定停用中，代码与安装副本一致待启用。0.18.13 曾于 2026-11-27 装入并复审 PASS） |
-| 源码 | 0.18.5：**仅改文档**——README 描述性正文整体重写，删除 tools 标记/报未连接/打开必新/全局注册/收起态不印读取失败等过期表述，字段清单与宿主契约对齐；代码与 0.18.4 完全一致（README 历史条目保留修复记录） |
+| 安装 | `web` profile：**0.18.18**（2026-12-22 装入；仍**禁用**——不在 `dsh.profile.bundles`，用户决定停用中）。0.18.18 适配 DSH 0.3.0 的 `tools.getAll()`，`engines.dsh` 为 `>=0.3.0-rc.4`；安装副本与源一致 |
+| 源码 | **0.18.18**：宿主半边由已移除的 `ctx.tools.schemas(agent)` 迁到 `ctx.tools.getAll(agent)`（DSH 0.3.0-rc.4）；`engines.dsh` 提到 `>=0.3.0-rc.4`；测试桩与 README 同步；四个门禁 PASS |
 | 宿主半边生效状态 | 0.18.1 **未改宿主半边**，客户端刷新即可；0.18.0 宿主半边的改动是否生效按运行态判据现查，不预设「必须重启」（此前「需重启」是凭通用规则而非实测，已撤回） |
 | 装载 | 依赖在册但 **bundles 不含本包（禁用）**；`LinkType` 为空；安装副本与源码内容一致（按换行归一比对）；`why` 有记录。重新启用：`plugin_manager set_bundle dsh-ability-strip enabled=true` 后刷新页面 |
 | 页面验证 | 0.10.0（2026-11-09，硬刷新）：`eventStreamCalls: 0`、`readCalls: 1`；活跃会话显示 `工具 72` 且 tooltip 写明"本会话 agent 被提供的工具总数"；面板 `工具 44 · 注册表 · 本会话 agent 视图`、"共 72 个：下列 44 个非 MCP，上方 MCP 分区 28 个"；无活跃 agent 时收起态为琥珀问号且不显示数字。**宿主侧改动需重启 Host 生效。** 早期 0.3.0/0.4.0 的页面验证见第 8 节。 |
 | 静态评审 | 多轮：两轮 × 2 评审 + subagent 实现与主 agent 独立复核 + 0.5.0/0.6.0 的变异验证（scope 忽略 sessionId → 5 条断言红；scope 标注改为恒 global → 1 条红） |
-| 待办 | **0.18.14 已装（禁用中），四门禁全 PASS**（host/bundle-contract/render/equivalence）。0.18.14 修：读补偿改经最新代次 ref 路由 + 中止被取代读；skills/inventory/bundles 三块补形状校验；宿主缓存钉 agent 实例身份、死 agent 先查记忆读数、活读失败回退记忆；inventory 错误摘要补限定词；世代切换时徽章与读取时间不再泄漏旧载荷；ToolRow memo、面板 placement 相等守卫。**未修（接受）**：开面板静默重读的全量比较（无版本令牌，禁用中低优先）、schema 文本先全量序列化再截断、客户端槽位注册释放（框架契约未证）。启用后刷新验收：状态栏恰好一个地球标记、面板四行默认收起、状态条文案由 `deriveMcpView()` 决定（不写死对应）、故障弹窗显示失败原因或「宿主未提供具体报错」。DOM 行为没有自动化入口，不动浏览器 |
+| 待办 | 无代码项。插件仍禁用，启用前按 README 验收一次；DOM 行为没有自动化入口，不动浏览器 |
 
 ## 3. 资产地图（哈希为 SHA256 前 16 位，迁移时点快照）
 
 ### 开发源码（权威）：本仓库下的 `dsh-ability-strip/` 目录
 
-> 仓库 clone 位置随机器而异，本文不写死路径。哈希与字节数是机器无关的证据，可直接用于任意机器的核对。
+> 仓库 clone 位置随机器而异，本文不写死路径。**下方的资产表（哈希与版本）是迁移时点的历史快照**，不可用于核对当前源码；当前状态以第 2 节、仓库源码/package.json 与下方的运行副本/profile 登记为准。
 
 | 文件 | 哈希 | 说明 |
 |---|---|---|
@@ -46,13 +46,12 @@
 
 > 默认 `$DSH_HOME` 为 `~/.dsh`；随机器而异，不写死。
 
-- `lib\client.js`、`lib\index.js` 与源码**逐字节一致**（迁移重装后哈希复核通过）。
-- `README.md` 是打包时的**英文旧版**（源码后来中文化）——有意不同步，文档不影响行为，下次发版自然带上。
+- 0.18.18 安装副本与源码内容一致：`package.json` 按字段值一致（pnpm 打包会重排键顺序），其余文件逐字节一致（含 `README.md`、`scripts/`）。
 - 普通目录（`LinkType` 为空），非符号链接。
 
 ### profile 登记
 
-- 依赖指向 `file:<本仓库路径>\dist\dsh-ability-strip-0.3.0.tgz`；`dsh.profile.bundles` 含本包名。
+- 依赖指向 `file:<本仓库路径>\dist\dsh-ability-strip-0.18.18.tgz`；`dsh.profile.bundles` **不含**本包名（插件禁用中）。
 - 改动这两个记录的唯一合法途径是 `dsh plugin --profile web add/remove`，**禁止手工编辑**。
 
 ## 4. 工作机制速览（细节见 README）
@@ -140,7 +139,7 @@ dsh plugin --profile web add ./dist/dsh-ability-strip-<新版本>.tgz
 2. `connection.rpc.call("/api", ...)` 信封（`client-request`/`server-response`）与 `connection.fetch.register` 精确路由契约不变；
 3. **`connection.fetch.register` 的精确路由仍然返回 handler 自己的 `Response` 且 `bridge` 逐块写出 `response.body`**——变更流依赖这一点（它是一条常开的流式响应，不是一次性 JSON）。同时确认 `/api` 前缀路由仍由 `bridge` 承载（只看 `dsh-client-connection` 的 `createSharedFetchHandler` 与 `apply` 两处）；
 4. **宿主 webServer 的 gzip 过滤器仍豁免 `content-type: text/event-stream`**（否则帧会被压缩缓冲成一坨，页面表现为"流连上了但永远不更新"）；
-5. `ctx.tools.schemas()` 深拷贝语义与 `tools/change` 事件仍存在（后者同时是缓存失效与推送的信号源）；
+5. `ctx.tools.getAll()` 与 `tools/change` 事件仍存在（后者同时是缓存失效与推送的信号源）；
 6. `mcp__<server>__<tool>` 命名约定不变（拆分逻辑依赖它）；
 7. 基线模块表仍含 `react`、`react-dom`、`@deepseek-ai/dsh-client-ui-primitives`（`check-bundle-contract` 会抓住漂移）；浏览器侧还依赖全局 `EventSource`（标准 API，无需声明）；
 8. `ui.Button`/`ui.Tag` 契约（size/tone 取值）不变。

@@ -31,7 +31,7 @@ profile**，只读源码。
 | 客户端解析 `schema` 提参数名 | 不吸收 | 截断的 schema 不是合法 JSON，解析会静默丢掉最大那些 schema 的参数名 |
 
 另：它的「按会话看工具」在本机 0.2.1 实测是坏的——`resolveSessionScope` 读
-`agent.scope`，而官方代码零处使用该属性（正确姿势是 `tools.schemas(agent)`）。
+`agent.scope`，而官方代码零处使用该属性（当时用 `tools.schemas(agent)`；升级指南 `v0.2.3-alpha.2` 的 `tool-registry-roots` 条目已说明该 API 移除，改用 `tools.getAll(agent)`）。
 用 6 个真实 session id 逐个请求，全部退回 `view: "global"`。此结论仅基于本机
 版本实测，未向上游报告。
 
@@ -103,7 +103,7 @@ profile**，只读源码。
 `browserSchema.ts` 的 `paramsOf` 依次尝试 `parameters`、`input_schema`、`inputSchema`
 三种形状。看起来该学，但走读 DSH 官方源码后否掉了：
 
-- `dsh-tools` 的 `schemas()` 调用 `projectToolSchema(definition, ...)`；
+- `dsh-tools` 的旧 `schemas()` 调用 `projectToolSchema(definition, ...)`（升级指南 `v0.2.3-alpha.2` 条目说明该 API 已移除，改用 `getAll()`）；
 - `projectToolSchema` 只返回 `{ name, description, parameters, deferLoading? }`。
 
 也就是说官方注册表**只可能**给出 `parameters`。它做多形状兜底，是因为它读的是会话

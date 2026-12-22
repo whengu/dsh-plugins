@@ -118,7 +118,7 @@ check(summarizeMcpTools(undefined).length === 0, "a missing registry reports no 
 }
 
 // --- readToolSummary ------------------------------------------------------
-const okSummary = readToolSummary({ tools: { schemas: () => [{ name: "mcp__local__x" }, { name: "read" }] } });
+const okSummary = readToolSummary({ tools: { getAll: () => [{ name: "mcp__local__x" }, { name: "read" }] } });
 check(okSummary.ok === true, "a working registry must succeed");
 check(okSummary.totalTools === 2, "every tool counts toward totalTools");
 check(
@@ -129,7 +129,7 @@ check(typeof okSummary.readAt === "string", "a read timestamp must be present");
 
 const failedSummary = readToolSummary({
   tools: {
-    schemas() {
+    getAll() {
       throw new Error("registry exploded");
     },
   },
@@ -138,7 +138,7 @@ check(failedSummary.ok === false, "a throwing registry must report failure");
 check(failedSummary.error === "registry exploded", "the failure must carry the real message");
 
 // --- summarizeTools: the MCP half plus everything else ---------------------
-// The bucket is named `local` and NOT "built-in": schemas carry no origin field,
+// The bucket is named `local` and NOT "built-in": tool definitions carry no origin field,
 // so a plugin's tool and a shipped tool are indistinguishable. The check pins the
 // only distinction that is actually observable — MCP server tool vs not.
 const catalog = [
@@ -170,11 +170,11 @@ check(
 );
 
 // --- the viewing scope: the agent when a session resolves, global otherwise --
-// `tools.schemas(agent)` is the call the real executor makes, so an argument of
+// `tools.getAll(agent)` is the call the real model step makes, so an argument of
 // anything other than the agent object would silently read the global view.
 const fakeAgent = { id: "session-1" };
 const agentRegistry = { get: (id) => (id === "session-1" ? fakeAgent : void 0) };
-/** A ctx whose `schemas` records the scope it was called with. */
+/** A ctx whose `tools.getAll` records the scope it was called with. */
 const scopeRecorder = () => {
 	const seen = [];
 	return {
@@ -182,7 +182,7 @@ const scopeRecorder = () => {
 		ctx: {
 			get: (service) => (service === "agents" ? agentRegistry : void 0),
 			tools: {
-				schemas(scope) {
+				getAll(scope) {
 					seen.push(scope);
 					// The agent view is deliberately smaller: a restriction removed one.
 					return scope === void 0
@@ -219,7 +219,7 @@ const scopeRecorder = () => {
 			get() {
 				throw new Error("agents unavailable");
 			},
-			tools: { schemas: () => [{ name: "read" }] },
+			tools: { getAll: () => [{ name: "read" }] },
 		},
 		"session-1",
 	);
@@ -233,13 +233,13 @@ const scopeRecorder = () => {
 // and is kept, because that is history rather than a cache. The tests below pin both,
 // and pin that the remembered answer is what a released agent's session falls back to
 // instead of the deployment catalog.
-let readerSchemas = 0;
+let readerGetAll = 0;
 let readerAgent;
 const readerChangeListeners = [];
 const reader = createToolSummaryReader({
 	tools: {
-		schemas: () => {
-			readerSchemas += 1;
+		getAll: () => {
+			readerGetAll += 1;
 			return [{ name: "mcp__local__x" }];
 		},
 	},
@@ -262,16 +262,16 @@ readerAgent = { id: "s-1" };
 const live = reader.read("s-1");
 check(live.scope === "agent", "a live agent must produce an agent-scope answer");
 check(live.stale === void 0, "a live answer must not be marked stale");
-check(readerSchemas === 1, "a read must call schemas() once");
+check(readerGetAll === 1, "a read must call tools.getAll() once");
 reader.read("s-1");
-check(readerSchemas === 1, "a repeat read must be served from the cache");
+check(readerGetAll === 1, "a repeat read must be served from the cache");
 check(reader.remembered === 1, "a live answer must be remembered for its session");
 
 // --- the registry moves: the cache goes, the memory stays --------------------------
 readerChangeListeners[0]();
 check(readerChangeListeners.length === 1, "a tools/change must not detach the listener");
 reader.read("s-1");
-check(readerSchemas === 2, "a tools/change must drop the cached answer");
+check(readerGetAll === 2, "a tools/change must drop the cached answer");
 
 // --- the agent is released: fall back to the remembered answer, marked -------------
 readerAgent = void 0;
@@ -294,7 +294,7 @@ check(never.stale === void 0, "a global answer must not pretend to be a remember
 
 // --- a Host restart: the memory is gone, so nothing is claimed --------------------
 const restarted = createToolSummaryReader({
-	tools: { schemas: () => [{ name: "read" }] },
+	tools: { getAll: () => [{ name: "read" }] },
 	get: () => void 0,
 	on: () => () => {},
 });
@@ -313,7 +313,7 @@ check(readerChangeListeners.length === 0, "dispose must drop the tools/change li
 let boundedSchemas = 0;
 const boundedReader = createToolSummaryReader({
 	tools: {
-		schemas: () => {
+		getAll: () => {
 			boundedSchemas += 1;
 			return [{ name: "read" }];
 		},
@@ -349,20 +349,20 @@ boundedReader.dispose();
 
 const registered = [];
 const disposed = [];
-// The registry is counted so the cache can be proven: `schemas()` deep-clones
-// every tool, so it must NOT run once per read, and opening the change stream
+// The registry is counted so the cache can be proven: `getAll()` walks every
+// visible tool, so it must NOT run once per read, and opening the change stream
 // must not run it at all.
-let schemasCalls = 0;
+let getAllCalls = 0;
 const changeListeners = [];
 /** The agent the route-level scope test resolves; identity is what is asserted. */
 const routeAgent = { id: "session-1" };
-/** Arguments `schemas()` was called with, in order: proves which scope was used. */
-const schemasScopes = [];
+/** Arguments `tools.getAll` was called with, in order: proves which scope was used. */
+const getAllScopes = [];
 const fakeCtx = {
   tools: {
-    schemas: (scope) => {
-      schemasCalls += 1;
-      schemasScopes.push(scope);
+    getAll: (scope) => {
+      getAllCalls += 1;
+      getAllScopes.push(scope);
       return [{ name: "mcp__local__read_file" }];
     },
   },
@@ -466,16 +466,16 @@ const badResponse = await summaryRoute.fetch(
 check(badResponse.status === 400, "an unparseable body must be rejected with 400");
 
 // --- the cache: read cost must not scale with the catalog -----------------
-// `schemas()` deep-clones every visible tool. A read must therefore hit the cache,
+// `getAll()` walks every visible tool. A read must therefore hit the cache,
 // not the registry.
 await readSummary("rpc-2");
-check(schemasCalls === 1, `a repeat read must not touch the registry, saw ${schemasCalls} calls`);
+check(getAllCalls === 1, `a repeat read must not touch the registry, saw ${getAllCalls} calls`);
 
 // `tools/change` is the exact invalidation: after it, the next read is fresh.
 check(changeListeners.length === 1, "apply must subscribe to tools/change exactly once");
 changeListeners[0]();
 await readSummary("rpc-3");
-check(schemasCalls === 2, `a tools/change must invalidate the cache, saw ${schemasCalls} calls`);
+check(getAllCalls === 2, `a tools/change must invalidate the cache, saw ${getAllCalls} calls`);
 
 // --- the viewing scope travels through the route --------------------------
 /** Same route, with an explicit payload (the session scope travels inside it). */
@@ -489,11 +489,11 @@ async function readSummaryWith(payload) {
 	);
 }
 
-/** Invalidate, read with this payload, and report the scope that reached `schemas()`. */
+/** Invalidate, read with this payload, and report the scope that reached `tools.getAll`. */
 async function scopeForPayload(payload) {
 	changeListeners[0]();
 	await readSummaryWith(payload);
-	return schemasScopes[schemasScopes.length - 1];
+	return getAllScopes[getAllScopes.length - 1];
 }
 
 check(
@@ -520,22 +520,22 @@ check(scopedValue.scope === "agent", "the payload must say which view produced t
 // Two tabs on two sessions can see different sets once `restrict()` is in play,
 // so one cached answer must not be served to both.
 changeListeners[0]();
-const callsBefore = schemasCalls;
+const callsBefore = getAllCalls;
 await readSummaryWith({ sessionId: "session-a" });
 await readSummaryWith({ sessionId: "session-b" });
 check(
-	schemasCalls === callsBefore + 2,
-	`two sessions must not share one cached answer, saw ${schemasCalls - callsBefore} reads`,
+	getAllCalls === callsBefore + 2,
+	`two sessions must not share one cached answer, saw ${getAllCalls - callsBefore} reads`,
 );
 await readSummaryWith({ sessionId: "session-a" });
-check(schemasCalls === callsBefore + 2, "a repeat read from the same session must be cached");
+check(getAllCalls === callsBefore + 2, "a repeat read from the same session must be cached");
 
 
 // --- the remembered answer is per session, too ------------------------------
 // Memory must not leak across sessions any more than the cache may: session A's last
 // numbers are not session B's.
 const memoryCtx = {
-	tools: { schemas: () => [{ name: "read" }] },
+	tools: { getAll: () => [{ name: "read" }] },
 	get: () => void 0,
 	on: () => () => {},
 };
@@ -553,7 +553,7 @@ let wakeSchemas = 0;
 let wakeAgent;
 const wakeReader = createToolSummaryReader({
 	tools: {
-		schemas: () => {
+		getAll: () => {
 			wakeSchemas += 1;
 			return [{ name: "read" }];
 		},
@@ -703,7 +703,7 @@ if (typeof fakeCtx.effectDisposer === "function") {
 	// sets ctx.agents silently produces global-view reads forever, which is how
 	// an earlier version of this check passed without ever exercising `remembered`.
 	const ctxFor = (live = true) => ({
-		tools: { schemas: () => [bigSchema] },
+		tools: { getAll: () => [bigSchema] },
 		get: (name) => (name === "agents" ? { get: () => (live ? { id: "a" } : void 0) } : void 0),
 		on: () => () => {},
 	});

@@ -9,7 +9,7 @@
  *                state when it can be read (via this package's own host half)
  *   - **skills** how many human-invocable skills this session sees (`skills/list`)
  *   - **tools**  how many tools the model is offered in total, MCP included. The
- *                host reads `tools.schemas(agent)` for this session, so the count
+ *                host reads `tools.getAll(agent)` for this session, so the count
  *                and the listed names carry the same restrictions a model step sees.
  *   - **bundles** which profile bundles are enabled.
  *
@@ -1158,7 +1158,7 @@ function computePlacement(rect, viewport) {
 		 * Read the live tool registry from this plugin's own host half.
 		 *
 		 * The session id is what makes the answer *this* session's: the host
-		 * resolves that session's agent and reads `tools.schemas(agent)`, which is
+		 * resolves that session's agent and reads `tools.getAll(agent)`, which is
 		 * the call the real tool executor makes, so `restrict()` masks and scoped
 		 * shadowing are applied exactly as they are for a model step. Without it the
 		 * host answers from the global view and labels the payload `scope: "global"`.

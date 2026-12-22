@@ -8,7 +8,7 @@ DeepSeek Harness（dsh）Web GUI 输入框下方的**只读**能力条——挂�
 
 | 位置 | 数据来源 | 显示什么 |
 | --- | --- | --- |
-| 状态栏·地球标记 | `ctx.tools.schemas(agent)`（本包宿主半边）+ 当前 preset 的 inventory | dock 上恰好一个标记，**没有第二格**。状态词、颜色类别（`tone`）与图标类别（`mark`）由 `lib/client.js` 的 `deriveMcpView()` 单一产出，具体 svg 由 `McpChip()` 按 `mark` 分派——两者是这里唯一的事实源，故不在表格里复写任何状态↔图标对应（会随状态机漂移） |
+| 状态栏·地球标记 | `ctx.tools.getAll(agent)`（本包宿主半边）+ 当前 preset 的 inventory | dock 上恰好一个标记，**没有第二格**。状态词、颜色类别（`tone`）与图标类别（`mark`）由 `lib/client.js` 的 `deriveMcpView()` 单一产出，具体 svg 由 `McpChip()` 按 `mark` 分派——两者是这里唯一的事实源，故不在表格里复写任何状态↔图标对应（会随状态机漂移） |
 | 面板·状态条 | 工具读数 + 当前 preset 的 inventory | 顶部一行状态，文字取 `deriveMcpView().word`、配色取 `.tone`、说明取 `.note`，故障态附"查看原因"按钮。可达状态词约 16 个（含读取中、读取失败、已观察到、各类未知/失败/非当前态），完整清单以该函数各分支为准，不在 README 复写 |
 | 面板·MCP 行 | 同上 | MCP 工具数与完整公共名（宿主禁止反解服务器名，所有工具收在「服务器归属不可确定」组里）；**当前 preset composition**（或没有 preset 时的 Loader 配置）与资源插件真实 phase |
 | 面板·技能 行 | `skills/list`（浏览器 Remote） | 本会话可见的 skill 数量；每个 `/name`、`model+user` / `user-only`、描述、`whenToUse` |
@@ -17,19 +17,16 @@ DeepSeek Harness（dsh）Web GUI 输入框下方的**只读**能力条——挂�
 
 ### 工具读数的来源与诚实性
 
-工具数来自宿主半边的 `ctx.tools.schemas(agent)`——与真实模型步骤里的 executor 用的是同一个调用
-（`dsh-tool-executor-ptc` 用 `tools.schemas(exec.agent, exec.toolSet)`，`dsh-tool-cordis` 用
-`ctx.tools.schemas(context.agent)`）。所以 `ctx.tools.restrict()` 的按 agent 削减、scoped 注册对全局工具的遮蔽，
+工具数来自宿主半边的 `ctx.tools.getAll(agent)`——与真实模型步骤使用的是同一个调用
+（AgentLoop 在每个步骤前用 `ctx.tools.getAll(agent)` 捕获该步的工具集）。所以 `ctx.tools.restrict()` 的按 agent 削减、scoped 注册对全局工具的遮蔽，
 都会如实反映在面板的工具行里。
 
-这个读数是**注册表视图**，不是最终请求：插件可以在请求层再过滤一次而注册表看不见。真实例子是本项目的
-`dsh-read-img`——它在 `llm/stream` 里把 `read_image` 从 `options.tools` 剔除并用 pre-execute guard 拒绝残余调用，
-但注册表里仍有 `read_image`，所以面板照样列出。这不是谁坏了，是"注册了什么"和"这次请求发了什么"两个问题；
+这个读数是**注册表视图**，不是最终请求：插件可以在请求层再过滤一次而注册表看不见（本仓库的 `dsh-read-img` 曾这样做，0.1.15 起已改为只新增 `read_img`、不再过滤）。这不是谁坏了，是"注册了什么"和"这次请求发了什么"两个问题；
 面板工具分区直接写出这个限制，免得读者误判数字虚高。
 
 两条边界：
 
-- `schemas(agent)` 不传 `toolSet`，所以它是"这个 agent 被提供什么"，不是"某一步真放行了什么"。
+- `getAll(agent)` 返回作用域选中的根注册表条目：native 根下是可见工具，PTC 根下只有 `run_code`。
 - 非 MCP 那一桶叫 `local` 而不是"内置"：schema 没有来源字段，插件注册的工具与 Harness 自带的工具在此无法区分，
   名字按已知事实取，不发明区分度。
 
@@ -126,7 +123,7 @@ MCP 工具组，含完整公共名、描述、参数体量）、`local`（非 MC
 ## 构造上就是只读的
 
 浏览器半边只调三个只读 Remote（`skills/list`、`pluginInventory/list`、`pluginManager/listBundles`）加本包宿主路由；
-宿主半边按需读 `ctx.tools.schemas(agent)`：命中当前答案缓存（且 scope 与 agent 存活状态一致）时直接返回、不读注册表；未命中时**先读一次注册表**，若此刻没有活跃 agent 且本会话有历史记忆，则用那份带时间戳的记忆覆盖刚读到的部署级结果。因此记忆路径也会读一次注册表——回退发生在读取之后。`tools/change` 会失效当前缓存。不写文件、不读会话日志、不持久化任何东西。唯一的运行时状态是本进程内的两张有界表
+宿主半边按需读 `ctx.tools.getAll(agent)`：命中当前答案缓存（且 scope 与 agent 存活状态一致）时直接返回、不读注册表；未命中时**先读一次注册表**，若此刻没有活跃 agent 且本会话有历史记忆，则用那份带时间戳的记忆覆盖刚读到的部署级结果。因此记忆路径也会读一次注册表——回退发生在读取之后。`tools/change` 会失效当前缓存。不写文件、不读会话日志、不持久化任何东西。唯一的运行时状态是本进程内的两张有界表
 （当前答案缓存 + 每会话上次读数），`dispose()` 时清掉。自带控件，不加载 Harness Client 包；主题色引 `--dsw-alias-*` 变量，圆角用 `--dsw-radius-lg`。只有少数几处 token 带字面回退值（如面板背景、边框、圆角），多数颜色 token 无回退——宿主提供这些变量，缺失时那部分按浏览器默认渲染。
 
 ## 已知限制
@@ -138,7 +135,7 @@ MCP 工具组，含完整公共名、描述、参数体量）、`local`（非 MC
 - **四路读统一 20 秒上限**，超时显示"读取超时，已取消"；补偿读用最新调用方的意图。
 - **没有常开连接**，没有轮询定时器（超时/焦点用一次性 `setTimeout`）；旧版 SSE 已移除。
 - **数字是注册表视图**，请求层的二次过滤（如 `dsh-read-img` 隐藏 `read_image`）不在其中。
-- **tools 计数不含按步准入**（`schemas(agent)` 不传 `toolSet`）。
+- **PTC 根注册表下只计 `run_code`**：`getAll(agent)` 返回的是根注册表的条目，不是程序内绑定的全部工具。
 
 
 Loader 行带 `entryId`、`moduleName`、`meta`、`enabled`、`fiberPhase`，失败时还带 `diagnostic`（真实报错）——**没有配置**，所以配置里的 `serverName` 从 inventory 拿不到。宿主明确禁止把 MCP 公共工具名反解成服务器名（名字可能被规范化/截断，server 与 raw name 都可能含 `__`），所以面板把所有 MCP 工具收进一个标注「服务器归属不可确定」的组、显示完整公共名；Loader 行保留自己的行 id（按 `entryId` 现取，不在这里写死具体值）。
@@ -230,20 +227,20 @@ pnpm 文档直说：从目录安装"会在 `node_modules` 里创建符号链接�
 | `README.md` | 插件说明 + 本插件安装命令（跨插件规约见仓库根 `../INSTALL.md`） |
 | `HANDOFF.md` | 交接档案（状态快照/哈希/教训/决策记录） |
 | `cordis.patch.yml` | 往 Loader 插入承载本包的 Host 行 |
-| `lib/index.js` | 宿主半边：读 `ctx.tools.schemas(agent)`，按需服务 `POST /api/ability-strip`，并在内存里记住每个会话上一次由活 agent 给出的答案 |
+| `lib/index.js` | 宿主半边：读 `ctx.tools.getAll(agent)`，按需服务 `POST /api/ability-strip`，并在内存里记住每个会话上一次由活 agent 给出的答案 |
 | `lib/client.js` | 浏览器半边：能力条本体，lazy-CJS `__ModuleLoader__` 形态 |
 | `scripts/` | 四项验证检查（见下） |
 | `dist/*.tgz` | 构建出的安装介质，不入 git |
 
 ## 环境要求
 
-- DSH `>=0.2.0-rc.2`（声明为 `engines.dsh`，安装和启动时强制）
+- DSH `>=0.3.0-rc.4`（声明为 `engines.dsh`，安装和启动时强制；本包只在 DSH 0.3.0-rc.4 上验证过——`ctx.tools.getAll()` 自 0.2.3-alpha.2 起提供——因此下限取 0.3.0-rc.4，未验证的旧宿主会被引擎校验拒绝）
 
 `engines.dsh` 很重要：没有它，一次改变客户端 slot API 的 DSH 升级会在运行时静默失败，而不是拒绝安装。有意不声明 `engines.node`——本包不添加任何 Node 版本相关的 Host 代码；Node 版本下限由 DSH 自己约束（本机宿主声明 `engines.node: >=24.9.0`，具体值按宿主 `package.json` 现查），本包不重复声明一个可能过期的范围。
 
 按官方 manifest 参考：
 
-- `engines.dsh` 独自决定；声明它时 `peerDependencies` 被忽略，且预发布版本参与范围匹配——这就是 `>=0.2.0-rc.2` 能匹配本仓库实测范围内的预发布版本的原因。当前运行版本按查法现取（`dsh --version` 或宿主 `package.json` 的 `version`），不在这里写死——版本会变，写死就过期。
+- `engines.dsh` 独自决定；声明它时 `peerDependencies` 被忽略，且预发布版本参与范围匹配——这就是 `>=0.3.0-rc.4` 能匹配本仓库实测范围内的预发布版本的原因。当前运行版本按查法现取（`dsh --version` 或宿主 `package.json` 的 `version`），不在这里写死——版本会变，写死就过期。
 - `dsh.manifestVersion: 1` 标记 manifest 格式（与 npm、Session 版本无关）。
 - `dsh.bundle.patch` 可以是一个路径或有序列表；本包用一个。
 - 不兼容的 **bundle** 在启动时跳过并列入 `skippedBundles`，不会崩掉应用；不兼容的 **tarball 安装**在安装后判定再回滚。这就是范围要声明在这里而不是留空的原因。
@@ -281,6 +278,7 @@ node scripts/verify-pack.mjs <tarball>   # 单独一项：tarball 与本树一�
 ## 验证状态
 
 - `pnpm check`（check-host / check-bundle-contract / check-render / check-equivalence）在当前树上全部通过（跑一遍，输出就是证据）。
+- **0.18.18 · 宿主半边适配 DSH 0.3.0：`ctx.tools.schemas(agent)` → `ctx.tools.getAll(agent)`**（2026-12-22）。升级指南 `v0.2.3-alpha.2` 的 `tool-registry-roots` 条目说明 `schemas()` 已移除、改用 `getAll()`；0.3.0-rc.4 已确认没有 `schemas()`。`getAll()` 返回作用域选中的根注册表条目（native 根下即可见工具），字段与旧 schema 同源（name/description/parameters）。测试桩与文档同步更新；四个门禁 PASS。`engines.dsh` 由 `>=0.2.0-rc.2` 提到 `>=0.3.0-rc.4`（只有该版本起的行为经过验证；旧宿主会被宿主拒绝，而不是通过校验后静默读取失败）。插件仍保持禁用。0.18.18 在 0.18.17 基础上订正复审指出的两处文档表述（README 对 `getAll()` 引入版本、HANDOFF 运行副本/profile 登记）。
 - **0.18.0 · 修正 0.17.2 复审的 3 条阻塞**（2026-11-26）。0.17.2 独立评审 FAIL：①读数没绑定 preset 代次，切换预设/失败重试会把旧值当当前；②stale/global 读数压制独立的 Loader `failed`；③按最后一个 `__` 反解 MCP 公共名会误归属。0.18.0：读成功时记录 `sessionId + presetId` provenance，代次不符即隐藏旧明细；失败优先级前移，非当前读数仍保留限定词；宿主 `summarizeMcpTools()` 取消服务器反解，改为单一未归属组 + 完整公共名。16 条变异全部被抓并逐字节还原；四个门禁与仓库级校验通过。宿主半边本版有改动，是否已生效按运行态判据现查（工具名是否以完整公共名显示），不预设「必须重启」。
 - **0.18.13 · 状态↔图标对应彻底写查法**（2026-11-27）。0.18.12 评审 2 阻塞：L11 仍写死 4 组图标↔状态对应却称"不枚举"，L12 称"颜色取自 `.word`"与代码相反（实际 `.tone` 配色、`.mark` 定图标类别，svg 在 `McpChip()`）。本版删除全部具体对应与状态词清单：L11/L12/L174 一律指向 `deriveMcpView`（word/tone/mark）与 `McpChip`（svg）作唯一事实源，历史条目措辞同步。代码未改，四个门禁与仓库级校验通过。**宿主半边未改，客户端刷新即可。**
 - **0.18.12 · 状态枚举改为写查法，终止漂移循环**（2026-11-27）。0.18.11 评审 2 阻塞：README 表格枚举 9 个状态词却称"说全"（实际 16 个）、把配置读取失败与客户端加载失败混为同一种红色图标。连续多轮评审都在追 README 静态枚举与代码动态状态机的差异，本版不再补枚举：L11/L12 改为指向 `deriveMcpView`（唯一事实源），不写会漂移的清单；故障矩阵的状态词"读取失败"写准为"工具清单读取失败"；安装形态写成纯查法。代码未改，四个门禁与仓库级校验通过。**宿主半边未改，客户端刷新即可。**

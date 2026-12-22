@@ -2084,7 +2084,7 @@ const chipGlyph = (tree) => {
 
 
 // --- A global answer must never masquerade as this session's tools --------
-// The host reads `tools.schemas(agent)`, and an agent exists only while its session
+// The host reads `tools.getAll(agent)`, and an agent exists only while its session
 // is live in the Host process. After a restart the fallback is the deployment
 // catalog; printing that count where the session's count belongs is precisely the
 // misreport the reader hit. The row therefore prints NO number for it — no summary

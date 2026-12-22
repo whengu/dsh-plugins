@@ -36,8 +36,8 @@ import { pathToFileURL } from "node:url";
 /** The installation that supplies the host packages. */
 const HOST_PACKAGE = "@deepseek-ai/dsh";
 
-/** Bare specifiers `lib/index.js` imports from the host. */
-const HOST_MODULES = ["@deepseek-ai/dsh-llm", "zod", "@deepseek-ai/cordis", "@deepseek-ai/dsh-session-projection"];
+/** Host bare specifiers aliased for the tests: plugin runtime imports plus test scaffolding. */
+const HOST_MODULES = ["@deepseek-ai/dsh-llm", "zod", "@deepseek-ai/cordis", "@deepseek-ai/dsh-session-data", "@deepseek-ai/dsh-session-projection"];
 
 /** Every node_modules directory a global install may have put them in. */
 function globalModuleRoots() {

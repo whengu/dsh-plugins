@@ -10,9 +10,9 @@
  * This half answers one question and nothing else — *what does this session's model
  * get offered* — in three parts:
  *
- *   - read `ctx.tools.schemas(agent)` for the session's agent, which is the same
- *     call the real executors make, so `restrict()` masks and scoped shadowing are
- *     applied exactly as a model step sees them;
+ *   - read `ctx.tools.getAll(agent)` for the session's agent, the same call the
+ *     AgentLoop captures per model step, so `restrict()` masks and scoped shadowing
+ *     are applied exactly as a model step sees them;
  *   - split that catalog into the MCP servers (names follow `mcp__<server>__<tool>`)
  *     and everything else, keeping each tool's own description so the panel can say
  *     what a tool is for;
@@ -148,7 +148,7 @@ function isMcpToolName(toolName) {
  * a fact, which misattributes any tool whose raw name contains `__`. Keeping one
  * group with the FULL public tool names preserves the count and the descriptions
  * without asserting an identity the host contract refuses to provide.
- * @param schemas - model-facing tool schemas from `ctx.tools.schemas(...)`.
+ * @param schemas - tool entries from `ctx.tools.getAll(...)`.
  * @returns a single unattributed group, or an empty array when there are no MCP tools.
  */
 export function summarizeMcpTools(schemas, limits = DEFAULT_LIMITS) {
@@ -283,7 +283,7 @@ export function collectParamNames(node, prefix = "", out = [], depth = 0, budget
  * shipped with the Harness are indistinguishable here. Naming the bucket after
  * what is actually known (not an MCP server) avoids inventing a distinction the
  * registry does not expose.
- * @param schemas - model-facing tool schemas from `ctx.tools.schemas(...)`.
+ * @param schemas - tool entries from `ctx.tools.getAll(...)`.
  * @returns per-server MCP tools plus the sorted non-MCP tools, each with its description.
  */
 export function summarizeTools(schemas, limits = DEFAULT_LIMITS) {
@@ -321,11 +321,11 @@ function compareNames(left, right) {
  * Resolve the Agent a session id names, so the catalog can be read from that
  * agent's point of view.
  *
- * `ctx.tools.schemas(agent)` is what the real executors use
- * (`dsh-tool-executor-ptc`: `tools.schemas(exec.agent, exec.toolSet)`,
- * `dsh-tool-cordis`: `ctx.tools.schemas(context.agent)`), and passing the agent
- * is what applies `ctx.tools.restrict()` masks and scoped shadowing. Omitting it
- * yields the global view, which is what a caller with no session gets.
+ * `ctx.tools.getAll(agent)` is the call the model loop captures per step
+ * (`AgentLoop` takes `ctx.tools.getAll(agent)` as the step's declared tools),
+ * and passing the agent is what applies `ctx.tools.restrict()` masks and scoped
+ * shadowing. Omitting it yields the global view, which is what a caller with no
+ * session gets.
  *
  * `agents` is read through `ctx.get` rather than added to `inject`: a profile
  * without the agent service should still render the global catalog instead of
@@ -359,7 +359,7 @@ export function readToolSummary(ctx, sessionId, limits = DEFAULT_LIMITS) {
 		const agent = resolveAgent(ctx, sessionId);
 		// Omitting the scope is the documented global view; passing the agent is
 		// the same call the tool executor makes for a real model step.
-		const schemas = agent === void 0 ? ctx.tools.schemas() : ctx.tools.schemas(agent);
+		const schemas = agent === void 0 ? ctx.tools.getAll() : ctx.tools.getAll(agent);
 		const { servers, local } = summarizeTools(schemas, limits);
 		return {
 			ok: true,
