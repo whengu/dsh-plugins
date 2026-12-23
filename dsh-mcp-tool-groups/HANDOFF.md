@@ -22,6 +22,7 @@
 10. **配置热更新**：Host 监听 `loader/volatile-update`，读取新的 `config.groups`（volatile ref `.get()`），再次校验 loader 与当前工具冲突后同步换 generation（撤旧 loader/restriction、注册新 loader、重挂 live agent）；成功保存重置 live agent 已加载状态。正常保存的 loader 冲突已在 Host 写盘前被 schema 校验拒绝；只有校验与切换之间的极端并发冲突会记录警告并保持旧运行时。`lib/runtime.js` 的 `load`/`ensureAgent` 在 disposed 时明确拒绝旧 loader 调用（“配置已更新，请重新调用当前 loader”）。
 11. **默认两组**：`browser`（`load_browser_tools`，`mcp__local__chrome_*`）与 `note`（`load_note_tools`，`mcp__local__siyuan_*`，描述明确为远程思源笔记（SiYuan）、不用于本地笔记/本地文件；模型-facing 描述不写工具前缀等实现细节），定义在 `lib/config.js` 的 `defaultConfig()`，由 `lib/schema.js` 的 Config 默认值使用；locale 元数据同步说明。注意：`mcp__note__*` 是早期错误假设（实际思源工具经 `local` MCP 服务以 `mcp__local__siyuan_*` 暴露），已纠正并同步测试/文档；当前 profile 配置由用户自行修改（pattern 已指向 siyuan，描述为旧文案），插件源码默认描述已去除多余前缀说明。
 12. **包元数据与页面策略**：`@deepseek-ai/schemastery` 作为 optional peer；`dsh.client.platform=web` 与 `dsh.client.inject`（locale、plugin-manager）；`cordis.patch.yml` 单行无 config；`files` 包含 `lib/*`（index/config/schema/runtime/client）、locale、icon、README；删除 store/api。`apply` 内可选注入 `settings` 并注册 `configure({ auto: false }, ctx.fiber)`，因为自带行配置页，关闭 schema 自动生成页面。
+13. **loader 结果不携带工具清单**：loader 只返回简短状态（已加载/已加载无需重复调用/暂无可用工具），不复述工具名与数量；工具声明由 DSH 在下一步按 `tools.getAll(agent)` 正常注入，避免重复占用上下文。
 
 ## 资产与核对方式
 

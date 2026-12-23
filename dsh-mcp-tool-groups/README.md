@@ -64,7 +64,7 @@ Web GUI 侧边栏 **Plugins（插件）** → 找到 `dsh-mcp-tool-groups` bundl
 
 - 每个组注册一个全局 loader 工具（`ctx.tools.register`），loader 永远不被本插件隐藏。
 - 每个 live agent 通过公开的 `agent.ctx.tools.restrict({ deny })` 挂一条**该 agent 专属**的可见性限制，`deny` 是未加载组的当前工具名。restriction 是 agent 作用域的，所以加载 A 组只影响调用 loader 的那个 agent；其他会话、子代理、fork 各自维护自己的状态。工具名从该 agent 的可见视图（`ctx.tools.getAll(agent)`）读取，因此挂在 Agent preset 作用域里的 MCP 工具（继承层）同样会被通配组识别并隐藏。
-- loader 调用成功后，把该组记入调用者 agent 的已加载集合，重算这条 restriction。DSH 的模型步骤在 `ToolStep.capture` 时抓取 `tools.getAll(agent)`，因此新工具列表在**下一步**生效，已发送的对话历史不被改写。
+- loader 调用成功后，把该组记入调用者 agent 的已加载集合，重算这条 restriction。DSH 的模型步骤在 `ToolStep.capture` 时抓取 `tools.getAll(agent)`，因此新工具列表在**下一步**生效，已发送的对话历史不被改写。loader 的结果只返回简短状态（如「已加载「note」组，从下一步起可用。」），不复述工具名或数量，工具声明由 DSH 正常注入下一步上下文。
 - 监听 `tools/change`：MCP 重连、工具列表刷新或新工具注册时，重新计算每个 agent 的 `deny` 集合。未加载组的新工具自动隐藏；已加载组按当前实际存在的工具保持可见。
 - 隐藏某组前，确认该 agent 解析到的 loader 确实是本插件注册的定义；如果 loader 被 preset 里的同名工具遮蔽或被别的 restriction 隐藏，该组保持可见并记警告，避免出现「工具被隐藏却没有可用 loader」。
 - 监听 `loader/volatile-update`：GUI 保存后 Loader 提交新的 `config.groups` 引用，插件读取新分组并再次校验 loader 与现有工具的冲突，再同步撤换运行时 generation（旧 loader/restriction 释放、新 loader 注册、所有 live agent 重新挂载为默认隐藏）。正常保存的冲突已由 Host 写盘前的注册表校验拒绝；只有校验与切换之间的极端并发冲突会记录警告并保持旧运行时。
@@ -132,5 +132,5 @@ npm test
 - **`tools/change` 的增量盲区**：per-agent provider 通过 `AgentToolRegistry.set()` 在 agent 创建后增量添加的工具不会触发 `tools/change`；这类工具要等下一次 registry 变更或 agent 重建才会被通配组刷新。当前 MCP 工具经 `ctx.tools.register` 注册，会正常触发。
 - **旧独立文件不再生效**：`$DSH_HOME/config/dsh-mcp-tool-groups/config.json` 是 0.2.x 的遗留物，本版本不读取；如存在需手动删除。
 - **顶层 `version` 不再接受**：Config 顶层只允许 `groups`；早期手写带 `version` 字段的 patch 会在启动时校验失败，删除该字段即可（GUI 保存的配置不会写入 `version`）。
-- **不支持 PTC 模式**：通配发现和 loader 返回清单依赖 native root 对每个 agent 的完整工具列举（`ctx.tools.getAll(agent)`）；PTC root 的 `getAll()` 只返回 `run_code`，因此 PTC 下通配组拿不到 MCP 工具名。标准 native preset 是目标环境。
+- **不支持 PTC 模式**：通配发现依赖 native root 对每个 agent 的完整工具列举（`ctx.tools.getAll(agent)`）；PTC root 的 `getAll()` 只返回 `run_code`，因此 PTC 下通配组拿不到 MCP 工具名。标准 native preset 是目标环境。
 - **行为随 DSH 版本变化**：依赖 `ToolsService.restrict`、per-agent 作用域、DSH `Config`/volatile/settings 表单和 `plugins.row.config` 等公开契约；升级 dsh 后应按本仓库惯例复核并跑测试。

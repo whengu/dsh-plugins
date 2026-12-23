@@ -164,7 +164,10 @@ test('default config provides browser and remote SiYuan note groups', async () =
     assert.match(app.loaderFor('load_note_tools', agent).description, /远程思源笔记/)
     assert.match(app.loaderFor('load_note_tools', agent).description, /不用于本地笔记/)
 
-    await invokeLoader(app.loaderFor('load_browser_tools', agent), agent)
+    assert.equal(
+      await invokeLoader(app.loaderFor('load_browser_tools', agent), agent),
+      '已加载「browser」组，从下一步起可用。',
+    )
     assert.deepEqual(app.namesFor(agent), [
       ...initial,
       'mcp__local__chrome_click',
@@ -172,7 +175,10 @@ test('default config provides browser and remote SiYuan note groups', async () =
     ].sort())
     assert.equal(app.namesFor(agent).includes('mcp__local__siyuan_search'), false)
 
-    await invokeLoader(app.loaderFor('load_note_tools', agent), agent)
+    assert.equal(
+      await invokeLoader(app.loaderFor('load_note_tools', agent), agent),
+      '已加载「note」组，从下一步起可用。',
+    )
     assert.deepEqual(app.namesFor(agent), [
       ...initial,
       'mcp__local__chrome_click',
@@ -206,8 +212,7 @@ test('A1/A2/A6/A4: only the caller sees a loaded group, loaders and others stay 
     const browserLoader = app.loaderFor('load_browser_tools', agentA)
     assert.equal(browserLoader.description, '加载浏览器操作工具')
     const reply = await invokeLoader(browserLoader, agentA)
-    assert.match(reply, /已加载「browser」组/)
-    assert.match(reply, /mcp__local__chrome_click/)
+    assert.equal(reply, '已加载「browser」组，从下一步起可用。')
 
     const withBrowser = [
       ...initial,
@@ -218,7 +223,7 @@ test('A1/A2/A6/A4: only the caller sees a loaded group, loaders and others stay 
     assert.deepEqual(app.namesFor(agentB), initial, 'other Agents keep the default mask')
 
     const again = await invokeLoader(browserLoader, agentA)
-    assert.match(again, /已经加载/)
+    assert.equal(again, '「browser」组已经加载，无需重复调用。')
     assert.deepEqual(app.namesFor(agentA), withBrowser, 'repeat call is idempotent')
 
     // The note loader still exists for B; loading it must not reveal browser
@@ -265,8 +270,16 @@ test('A3/A8: absent group tools load cleanly and appear later for the loaded Age
 
     const loader = app.loaderFor('load_late_tools', loadedAgent)
     const reply = await invokeLoader(loader, loadedAgent)
-    assert.match(reply, /没有可用的组内工具/)
+    assert.equal(
+      reply,
+      '「late」组已标记为加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。',
+    )
     assert.deepEqual(app.namesFor(loadedAgent), initial, 'no tools to reveal yet, loader call succeeds')
+    assert.equal(
+      await invokeLoader(loader, loadedAgent),
+      '「late」组已经加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。',
+    )
+    assert.deepEqual(app.namesFor(loadedAgent), initial, 'repeat call while still empty stays idempotent')
 
     // MCP tool appears later (initial sync completed after the plugin loaded).
     const disposeLate = app.registerTool('mcp__late__one')
@@ -436,7 +449,7 @@ test('A1/A2/A8: wildcard groups see MCP tools mounted in an Agent preset scope',
     assert.deepEqual(app.namesFor(agentB), initial)
 
     const reply = await invokeLoader(app.loaderFor('load_preset_tools', agentA), agentA)
-    assert.match(reply, /mcp__preset__one/)
+    assert.equal(reply, '已加载「preset」组，从下一步起可用。')
     assert.deepEqual(app.namesFor(agentA), [...initial, 'mcp__preset__one'].sort())
     assert.deepEqual(app.namesFor(agentB), initial)
 
@@ -690,7 +703,7 @@ test('A7: manager releases per-Agent state and restrictions on agent disposal an
   assert.equal(manager.size, 1)
 
   const loaded = manager.load(groups[0], a.agent)
-  assert.match(loaded, /已加载「one」组/)
+  assert.equal(loaded, '已加载「one」组，从下一步起可用。')
   assert.equal(a.restrictions[0].disposed, true, 'old restriction is replaced')
   assert.equal(a.restrictions.length, 2)
   assert.deepEqual(a.restrictions[1].filter.deny, ['mcp__two__b'])
