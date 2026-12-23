@@ -33,14 +33,18 @@ const HOST_PACKAGE = '@deepseek-ai/dsh';
 
 /**
  * Host packages the tests load. `@deepseek-ai/schemastery` is imported by
- * `lib/index.js`; the other two are used by the real-Session counting case so
- * that test drives the actual `SessionStore`/`Session` implementation rather
- * than a stand-in.
+ * `lib/index.js`; `@deepseek-ai/dsh-session-store` and
+ * `@deepseek-ai/dsh-session-data-persisted` are used by the real-Session
+ * counting case so that test drives the actual `SessionStore`/`Session`
+ * implementation rather than a stand-in. Since DSH 0.2.3-alpha.3 the store is
+ * the `dsh-session-store` plugin and Session data comes from `ctx.sessionData`;
+ * DSH 0.3.0-rc.4 no longer exports `SessionStore` from `dsh-session` at all.
  */
 const HOST_MODULES = [
   '@deepseek-ai/schemastery',
   '@deepseek-ai/cordis',
-  '@deepseek-ai/dsh-session',
+  '@deepseek-ai/dsh-session-store',
+  '@deepseek-ai/dsh-session-data-persisted',
 ];
 
 /** Every node_modules directory a global install may have put them in. */

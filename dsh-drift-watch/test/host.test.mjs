@@ -18,7 +18,8 @@ import { DEFAULTS, LIVE_FIELDS } from '../lib/settings.js';
 registerHostModules();
 const { apply, Config } = await import('../lib/index.js');
 const { Context } = await import('@deepseek-ai/cordis');
-const { SessionStore } = await import('@deepseek-ai/dsh-session');
+const { SessionStore } = await import('@deepseek-ai/dsh-session-store');
+const { PersistedSessionDataService } = await import('@deepseek-ai/dsh-session-data-persisted');
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const text = (value) => ({ type: 'text', text: value });
@@ -593,6 +594,7 @@ test('agent disposal drops the session state too', async () => {
 
 test('real SessionStore: 90 persisted assistant/message events trigger at 30/60/90', async () => {
   const root = new Context();
+  new PersistedSessionDataService(root);
   await root.plugin(SessionStore);
 
   const info = [];
@@ -620,7 +622,13 @@ test('real SessionStore: 90 persisted assistant/message events trigger at 30/60/
     intervalModelCalls: 30,
   }, { fetch: fetchImpl });
 
-  const session = root.sessions.create('real-session');
+  // 0.3.0 起 SessionStore 的 create()/prepare(id) 已移除：先由 ctx.sessionData
+  // 建数据，再 prepare → flush → enter → announce 发布到 Store。
+  const data = await root.sessionData.create('real-session');
+  const session = root.sessions.prepare(data, { mode: 'create' });
+  await data.flush();
+  root.sessions.enter(session);
+  root.sessions.announce(session);
   agents.set(session.id, { id: session.id, session, status: 'running' });
 
   for (let step = 1; step <= 90; step += 1) {
