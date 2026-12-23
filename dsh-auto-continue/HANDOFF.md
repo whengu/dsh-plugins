@@ -5,12 +5,12 @@
 | 项 | 值 |
 | --- | --- |
 | 插件形态 | 纯 Host 侧（无 `dsh.client`、无浏览器半边） |
-| 源码版本 | `0.1.0` |
-| 安装状态 | **未安装**（用户未授权装入 `web` profile）。2026-12-12 用户裁定：不安装，先放着 |
-| 目标运行时 | DSH `0.2.2-rc.5`（机制出处全部核对该版本源码） |
+| 源码版本 | 以 `package.json` 为准 |
+| 安装状态 | 不写进文档；装没装现查 `dsh plugin --profile web why dsh-auto-continue`。2026-12-12 用户裁定：先不装 |
+| 目标运行时 | 以 `package.json` 的 `engines.dsh` 为准 |
 | 运行时依赖 | 零（只用 `node:crypto`） |
-| 本地验证 | `node test/self-test.mjs` → 38/38；`node scripts/check.mjs` → PASS |
-| 端到端验证 | **未做**：需要在真实 profile 中遇到一次 `max-tokens` |
+| 本地验证 | `node test/self-test.mjs`、`node scripts/check.mjs`（以退出码为准） |
+| 端到端验证 | 需要在真实 profile 中遇到一次 `max-tokens` |
 
 ## 2. 资产哈希（0.1.0）
 

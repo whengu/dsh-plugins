@@ -1,6 +1,6 @@
 # HANDOFF — dsh-ask-user-timed
 
-状态：0.1.2 已装入 `web` profile（tarball 拷贝安装，`fiberPhase: active`），运行时实测通过（0.1.1 沿用）。
+状态：源码版本以 `package.json` 为准；装没装、装的是哪版、生效没有一律现查：`dsh plugin --profile web why dsh-ask-user-timed`（安装形态必须是 tarball 拷贝、`fiberPhase: active`）。运行时行为见下。
 日期：2026-12-06（0.1.2 修订 2026-12-12）
 
 ## 现在是什么状态

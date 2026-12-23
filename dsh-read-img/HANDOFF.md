@@ -26,14 +26,13 @@
 
 | 项 | 状态 |
 |---|---|
-| 安装 | `web` profile，`0.1.15`（2026-12-15 以 tarball 装入；`why` 现查为准）。历史：0.1.1 还在时卸载了第三方 `dsh-tool-vision` 0.10.6 并照抄其端点配置 |
-| 装载 | 生效时点以新会话探测为准（仓库根 INSTALL.md §15.1：本机实测热替换时好时坏，探不到再重启 Host） |
-| 静态检查 | `pnpm check` 通过（5 个 lib 文件语法 + 包契约 + patch 契约 + `engines.dsh` 单一下限） |
-| 离线用例 | **45/45** 通过（`pnpm test`：cache/image/vision/client，零依赖） |
-| 插件用例 | **18/18** 通过（`pnpm test:plugin`，**无需 `node_modules`**：测试自动从已安装的 dsh 解析宿主包） |
-| live 用例 | 未配置环境变量时 **1 skipped / exit 0**（0.1.5 时曾 1/1 通过，2.8s；0.1.15 未重跑真实端点） |
-| 应用内探针 | 0.1.5 时通过（绝对 / 相对 / 错误路径）；0.1.15 未重跑（待新会话验证） |
-| 上下文占用 | 1 个工具，schema 约 1 KB（约 250 tokens） |
+| 安装 / 生效 | 不写进文档；装没装、装的哪版、生效没有现查：`dsh plugin --profile web why dsh-read-img`；生效时点以新会话探测为准（仓库根 INSTALL.md §15.1：热替换时好时坏，探不到再重启 Host）。历史：0.1.1 时卸载第三方 `dsh-tool-vision` 并照抄其端点配置 |
+| 静态检查 | `pnpm check`：lib 文件语法 + 包契约 + patch 契约 + `engines.dsh` 单一下限（以退出码为准） |
+| 离线用例 | `pnpm test`：cache / image / vision / client，零依赖（以命令输出为准） |
+| 插件用例 | `pnpm test:plugin`，无需 `node_modules`：测试自动从已安装的 dsh 解析宿主包（以命令输出为准） |
+| live 用例 | `pnpm test:live` 需端点环境变量；未配置时跳过（以命令输出为准） |
+| 应用内探针 | 在真实会话验证；历史记录见文末 |
+| 上下文占用 | 以运行时注册的工具与 schema 为准 |
 | 待办 | 无阻塞。可选项：多图批量、`data:` URL、按问题缓存 TTL |
 
 ## 3. 资产地图（SHA256 前 16 位，交接时点快照）

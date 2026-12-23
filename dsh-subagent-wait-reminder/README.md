@@ -140,11 +140,11 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
   两个 npm 脚本都带 `--test-isolation=none`：Windows 沙箱下 `node --test` 默认要为每个测试文件 spawn 子进程，实测 `spawn EPERM`；同进程跑法结果一致。
 - **未覆盖（0.2.0，如实列出）**：本插件自己在宿主里的装载（那条 `@deepseek-ai/dsh-tools` import 的解析、插件激活态）与真实 `subagents` 服务是否接受这次 ancestor 中断，即 PLAN-v0.2.0.md 的 P2、P3，判据写在规划里，装到线上后开新会话核。可见性（原 P1）不再列为未验证：`view()` 的实现与本机 `read_img` 的活证据都已核实，见「中断工具」节的两行表。
 - **未覆盖（如实列出）**：真实 dsh 事件契约（事件是否按声明送达、`additionalContexts` 是否真被注册表合入结果并到达 step 边界）；真实 agent 生命周期与 `Agent` 对象；session log 对自定义 `source.kind` 的落盘校验；`cordis.patch.yml` 的装载与 `engines.dsh` 兼容性；真实模型是否会照提醒行事。测试证明的是**插件自身逻辑**，不是运行时行为——后者仍只能靠“生产验证记录”与升级时的契约核对。
-- 下面四条与「生产验证记录」是 **0.1.x 提醒功能**的验证史，不能当作 0.2.0 的验证结论；中断工具自有「中断工具测试」与「未覆盖（0.2.0，如实列出）」两条，且本版尚未安装。
+- 下面四条与「生产验证记录」是 **0.1.x 提醒功能**的验证史，不能当作 0.2.0 的验证结论；中断工具自有「中断工具测试」与「未覆盖（0.2.0，如实列出）」两条；装没装、装的哪版现查。
 - 已执行：`node --check lib/index.js` → OK。
 - 已执行：字段级类型核对（上表逐条对照 api-catalog 声明），确认没有“凭同名猜测字段”。
 - 已执行：三轮独立静态评审，v1 FAIL → v2 PASS → v3 PASS（v3 覆盖可安装形态与 step 闩，报告见 [REVIEW-v3-PASS.md](REVIEW-v3-PASS.md)）。
-- 已执行：tarball 打包、装入 web profile、登记形态验证（LinkType 为空、`dsh plugin why` 有记录、bundles 自动登记）。
+- 安装后形态核对项（结果现查）：tarball 拷贝、`LinkType` 为空、`dsh plugin why` 有记录、bundles 自动登记。
 - 已执行：**真实会话验证三类场景**（见“生产验证记录”），唯一遗留的静态风险已闭合。
 - PASS 后的文档级修正（engines 下限收紧、tar 条目前缀说明等）：**可执行代码 `lib/index.js` 未动**，与被审版本逐字节一致；文档 delta 未单独立轮评审，理由：修正内容均为评审建议或纯文档，比例原则。
 
@@ -171,7 +171,7 @@ cordis 里有两条注入路径，本插件选第一条，因为它与官方同�
 
 ## 安装
 
-已于 2026-11-02 以 tarball 装入 web profile（0.1.0）；2026-11-03 随单仓库迁移移至 `dsh-plugins\dsh-subagent-wait-reminder` 并从新路径重新登记（相同字节重装，安装副本哈希逐字节一致）；2026-11-30 升到 **0.1.2**（现装版本一律现查：`dsh plugin --profile web why dsh-subagent-wait-reminder`）。
+安装走仓库根 [INSTALL.md](../INSTALL.md) 的 tarball 流程；现装版本一律现查：`dsh plugin --profile web why dsh-subagent-wait-reminder`。装没装、哪一版、是否生效都不写进文档；带日期的安装史见 [HANDOFF.md](HANDOFF.md)。
 
 跨插件铁律（只从 tarball 安装、`dist/` 不可覆盖不可删、禁止目录/link 安装等）见仓库根 [INSTALL.md](../INSTALL.md)——本文件不复述，只放本插件自己的命令与记录。本插件是**纯 Host 侧**插件（无 `dsh.client`），改了宿主半边**不能只指望热重载**：官方口径是重启 Host 进程才生效（ESM 模块缓存，`dsh-hmr` 不重新求值宿主模块），但仓库 `INSTALL.md` 记着 2026-11-24 一次实测——未重启，新代码照样跑起来了，而那份文档自己声明"解释链不完整、别照抄任何一句当解释"。所以每次发版**用判据现查是否已生效**（判据见 `INSTALL.md`：拿只有新代码会产生的可观察输出作证），不要条件反射重启：重启 web profile 会带走正在跑的会话。也不涉及浏览器 `Ctrl+F5`。
 

@@ -423,7 +423,7 @@ profile 的 `package.json` 里，依赖值要么形如 `file:<本机绝对路径
 
 ### 11.3 方式 A：本机打包后安装（tarball）
 
-**前提**：本机已装 `node` / `pnpm` / `git` / `dsh`。本机实测可用组合：node `v24.18.1`、pnpm `12.9.1`、dsh `0.2.2-rc.1`。
+**前提**：本机已装 `node` / `pnpm` / `git` / `dsh`。版本用 `node --version`、`pnpm --version`、`dsh --version` 现查，不写进文档。
 
 **第 1 步：clone（目录位置随意，各机器不必一致）**
 
@@ -881,9 +881,10 @@ hint: Updates were rejected because the remote contains work that you do not hav
 这类会被照着执行的，必须机器无关；只有「当时确实在这个路径下做的」这种叙事，才允许出现绝对路径，
 并附上环境。**判断标准：读者会不会照着敲？会，就不能写死。**
 
-**闸门已经机器无关**：`scripts/check-all.mjs` 的「已装版本」列，本机装了才逐字核对；本机没装只
-**出声提示**（`注：<包名>: 本机未装 ...，已装列 <版本> 未核对`），不判红。因为它核的是
-「发布/实测那台机器」的值，本机没装不等于索引错。
+**安装状态不进文档**：`scripts/check-all.mjs` 只核对 README 索引的「版本（源码）」与该目录
+`package.json` 一致，不记也不核「已装版本」。装没装、装的是哪版、生效没有，用
+`dsh plugin --profile <profile> why <包名>`（启停看 profile 的 `dsh.profile.bundles`）与
+`node scripts/verify-live.mjs ...` 现查——这些读数随机器和时间变化，写进文档必然过期。
 
 **实测四（2026-11-24，判"没生效"，与实测三结论相反）**：`dsh plugin --profile web add dsh-turn-stats-0.4.0.tgz` 装入 profile `web`（pnpm 报 `- 0.3.0 / + 0.4.0`，落盘 18:57:09，包内 8 个文件与源码逐字节一致），**此后没有任何一行投影变成 `ver=4`**：整个 `session_projcache` 是 `ver=2` 280 个 + `ver=3` 19 个 + `ver=4` 0 个。最硬的一条证据不是时间而是内容——**一个完全产生于安装之后的全新子会话**（18:57:46 落盘，全会话只有 40 个事件，全部发生在 18:57:09 之后）写出的行仍是 `{ver:3, val:{recent, totals, openStep}}`，它不可能继承安装前的旧行。**这条与实测三的结论相反，且比实测三更硬**（实测三靠"0.2.0 写不出 ver 3"，同样内容派生；这次的反例同样内容派生）。
 

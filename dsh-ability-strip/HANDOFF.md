@@ -15,11 +15,11 @@
 ## 2. 当前状态快照
 | 项 | 状态 |
 |---|---|
-| 安装 | `web` profile：**0.18.18**（2026-12-22 装入；仍**禁用**——不在 `dsh.profile.bundles`，用户决定停用中）。0.18.18 适配 DSH 0.3.0 的 `tools.getAll()`，`engines.dsh` 为 `>=0.3.0-rc.4`；安装副本与源一致 |
-| 源码 | **0.18.18**：宿主半边由已移除的 `ctx.tools.schemas(agent)` 迁到 `ctx.tools.getAll(agent)`（DSH 0.3.0-rc.4）；`engines.dsh` 提到 `>=0.3.0-rc.4`；测试桩与 README 同步；四个门禁 PASS |
-| 宿主半边生效状态 | 0.18.1 **未改宿主半边**，客户端刷新即可；0.18.0 宿主半边的改动是否生效按运行态判据现查，不预设「必须重启」（此前「需重启」是凭通用规则而非实测，已撤回） |
-| 装载 | 依赖在册但 **bundles 不含本包（禁用）**；`LinkType` 为空；安装副本与源码内容一致（按换行归一比对）；`why` 有记录。重新启用：`plugin_manager set_bundle dsh-ability-strip enabled=true` 后刷新页面 |
-| 页面验证 | 0.10.0（2026-11-09，硬刷新）：`eventStreamCalls: 0`、`readCalls: 1`；活跃会话显示 `工具 72` 且 tooltip 写明"本会话 agent 被提供的工具总数"；面板 `工具 44 · 注册表 · 本会话 agent 视图`、"共 72 个：下列 44 个非 MCP，上方 MCP 分区 28 个"；无活跃 agent 时收起态为琥珀问号且不显示数字。**宿主侧改动需重启 Host 生效。** 早期 0.3.0/0.4.0 的页面验证见第 8 节。 |
+| 安装 / 启停 | 不写进文档，现查：`dsh plugin --profile web why dsh-ability-strip`；启停看 profile 的 `dsh.profile.bundles` |
+| 源码 | 版本以 `package.json` 为准；DSH 0.3 起宿主半边使用 `ctx.tools.getAll(agent)`（旧 `ctx.tools.schemas(agent)` 已移除），测试桩与 README 同步 |
+| 宿主半边生效状态 | 按运行态判据现查，不预设「必须重启」（凭通用规则写「需重启」已被实测撤回） |
+| 装载 | 必须 tarball 拷贝安装（普通目录、非链接）；依赖与 bundles 现查。重新启用：`plugin_manager set_bundle dsh-ability-strip enabled=true` 后刷新页面 |
+| 页面验证 | 0.10.0（2026-11-09，硬刷新）：`eventStreamCalls: 0`、`readCalls: 1`；活跃会话显示 `工具 72` 且 tooltip 写明"本会话 agent 被提供的工具总数"；面板 `工具 44 · 注册表 · 本会话 agent 视图`、"共 72 个：下列 44 个非 MCP，上方 MCP 分区 28 个"；无活跃 agent 时收起态为琥珀问号且不显示数字。宿主侧改动是否生效按运行态判据现查（见第 2 节）。早期 0.3.0/0.4.0 的页面验证见第 8 节。 |
 | 静态评审 | 多轮：两轮 × 2 评审 + subagent 实现与主 agent 独立复核 + 0.5.0/0.6.0 的变异验证（scope 忽略 sessionId → 5 条断言红；scope 标注改为恒 global → 1 条红） |
 | 待办 | 无代码项。插件仍禁用，启用前按 README 验收一次；DOM 行为没有自动化入口，不动浏览器 |
 
@@ -27,7 +27,7 @@
 
 ### 开发源码（权威）：本仓库下的 `dsh-ability-strip/` 目录
 
-> 仓库 clone 位置随机器而异，本文不写死路径。**下方的资产表（哈希与版本）是迁移时点的历史快照**，不可用于核对当前源码；当前状态以第 2 节、仓库源码/package.json 与下方的运行副本/profile 登记为准。
+> 仓库 clone 位置随机器而异，本文不写死路径。**下方的资产表（哈希与版本）是迁移时点的历史快照**，不可用于核对当前源码；当前状态以仓库源码/package.json 与现查结果为准。
 
 | 文件 | 哈希 | 说明 |
 |---|---|---|
@@ -46,12 +46,11 @@
 
 > 默认 `$DSH_HOME` 为 `~/.dsh`；随机器而异，不写死。
 
-- 0.18.18 安装副本与源码内容一致：`package.json` 按字段值一致（pnpm 打包会重排键顺序），其余文件逐字节一致（含 `README.md`、`scripts/`）。
-- 普通目录（`LinkType` 为空），非符号链接。
+- 安装副本与源码是否一致、是否普通目录（`LinkType` 为空）：现查（逐文件比对 / profile 现查）。
 
 ### profile 登记
 
-- 依赖指向 `file:<本仓库路径>\dist\dsh-ability-strip-0.18.18.tgz`；`dsh.profile.bundles` **不含**本包名（插件禁用中）。
+- 依赖指向哪个 tgz、`dsh.profile.bundles` 是否含本包：现查。
 - 改动这两个记录的唯一合法途径是 `dsh plugin --profile web add/remove`，**禁止手工编辑**。
 
 ## 4. 工作机制速览（细节见 README）

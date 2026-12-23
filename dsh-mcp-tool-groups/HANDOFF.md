@@ -2,7 +2,7 @@
 
 ## 现在是什么状态
 
-- 源码已按 `docs/mcp-tool-groups/requirement.md` 与 2026-12-23 用户新决策迁移到 **DSH 官方插件配置机制**（`Config` + volatile + `plugins.row.config` 的 `form`），位于本目录；当前源码 0.3.4（仅清理默认 loader 描述里的冗余前缀说明，未打包/未安装），`web` profile 已装 0.3.3（`mcp-tool-groups` 行 active）。
+- 源码已按 `docs/mcp-tool-groups/requirement.md` 与 2026-12-23 用户新决策迁移到 **DSH 官方插件配置机制**（`Config` + volatile + `plugins.row.config` 的 `form`），位于本目录；源码版本以 `package.json` 为准；装没装、装的是哪版、是否 active 一律现查（`dsh plugin --profile web why dsh-mcp-tool-groups`）。
 - 形态：Host + Client 双半边；包名与目录名 `dsh-mcp-tool-groups`。Host 负责可见性与 volatile 配置应用；Client 在 Plugins 页提供官方行配置表单。
 - 用户要求（2026-12-22）：默认两组（浏览器组、笔记组）；笔记组明确是**远程思源笔记（SiYuan）** MCP 工具，不是本地笔记（工具描述已写清）；分组配置交给用户在 GUI 中自行增删改，支持任意分组与前缀/通配匹配。
 - 用户决策（2026-12-23）：GUI 配置必须与既有插件统一到 **DSH 官方做法**（`Config` + settings/configEditor + 行 form），不要自建独立配置文件和路由；此前 0.2.x 的独立 JSON 文件方案已被取代。

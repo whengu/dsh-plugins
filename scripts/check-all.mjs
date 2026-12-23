@@ -7,22 +7,19 @@
  * delegates, so a plugin that adds a check gets it run here without a second list
  * to keep in sync.
  *
- * It then checks the README plugin index against reality (see `checkPluginIndex`),
- * because per-plugin checks cannot see a table in the root README.
+ * It then checks the README plugin index's **source versions** against each
+ * plugin's `package.json` (see `checkPluginIndex`), because per-plugin checks
+ * cannot see a table in the root README. Installed state (which profile, which
+ * version, active or not) is deliberately not recorded in docs and not checked
+ * here: it changes per machine and per install, so it would expire.
  *
  * Usage: node scripts/check-all.mjs [--quiet]
- *   Env: DSH_HOME (default <home>/.dsh) and DSH_PROFILE (default web) locate the
- *   profile whose installed versions the index must match. Absent → that column is
- *   skipped out loud rather than guessed at. Nothing here hardcodes a machine: the
- *   repository is shared across machines (INSTALL.md §16), so "not installed here"
- *   is a note, not a failure.
  *
  * Exit code is 0 only when every plugin passes. The summary at the end names each
  * plugin and its outcome, because a wall of passing output hides the one failure.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -43,26 +40,22 @@ function findPlugins() {
 }
 
 /**
- * The README plugin index must match reality, in both directions.
+ * The README plugin index's source-version column must match each plugin's
+ * `package.json`, and every plugin must have a row (and every row a directory).
  *
  * This gate used to print RESULT: PASS while the index said `0.5.0` for a plugin
  * that was really at `0.16.2`, and while a whole plugin row was missing — a table
- * in the root README is invisible to every plugin's own checks. Two rules, one per
- * column, because only one of them is checkable everywhere:
- *
- *  - 「版本（源码）」 must equal that plugin's `package.json` — works on any machine.
- *  - 「已装版本」 (the bolded reading) must equal the version installed under the
- *    profile's `node_modules`. A developer box or CI without that profile cannot
- *    measure it, so the column is skipped **out loud** (see `notes`), never silently.
+ * in the root README is invisible to every plugin's own checks. Only 「版本（源码）」
+ * is checkable: it must equal that plugin's `package.json` on any machine.
+ * Installed versions/state are not in the index at all (they expire per machine).
  *
  * @param {string[]} plugins plugin directories discovered by `findPlugins`
  */
 function checkPluginIndex(plugins) {
   const problems = [];
-  const notes = [];
   const readmePath = path.join(root, "README.md");
   if (fs.existsSync(readmePath) === false) {
-    return { problems: ["README.md 不存在，插件索引无从核对"], notes };
+    return { problems: ["README.md 不存在，插件索引无从核对"] };
   }
 
   // Rows whose first cell is `[name](dir/)` — the trailing slash is what separates
@@ -78,16 +71,7 @@ function checkPluginIndex(plugins) {
     const link = /^\[([^\]]+)\]\(([^)/]+)\/\)/.exec(cells[0]);
     if (link !== null) rowByDir.set(link[2], cells);
   }
-  if (rowByDir.size === 0) return { problems: ["README 里解析不出任何插件索引行，核对需随表结构更新"], notes };
-
-  // DSH_HOME 的默认值是 `~/.dsh`（各平台一样），不再是写死的 `/data` —— 那是某台机器的
-  // 布局，换机器就指错目录，还会把「这台机器没装」误报成索引错。
-  const dshHome = process.env.DSH_HOME ?? path.join(os.homedir(), ".dsh");
-  const installedRoot = path.join(dshHome, "profiles", process.env.DSH_PROFILE ?? "web", "node_modules");
-  const canMeasure = fs.existsSync(installedRoot);
-  if (canMeasure === false) {
-    notes.push(`已装列未核对：本机没有 ${installedRoot}（换机器 / CI 属正常，只核对了源码列）`);
-  }
+  if (rowByDir.size === 0) return { problems: ["README 里解析不出任何插件索引行，核对需随表结构更新"] };
 
   for (const dir of plugins) {
     const name = path.basename(dir);
@@ -101,27 +85,12 @@ function checkPluginIndex(plugins) {
     if (sourceCell !== manifest.version) {
       problems.push(`${name}: 索引「版本（源码）」= ${sourceCell || "(空)"}，实际 package.json = ${manifest.version}`);
     }
-    const claimed = /\*\*([^*]+)\*\*/.exec(cells[3] ?? "");
-    if (canMeasure === false) continue;
-    const installedPath = path.join(installedRoot, manifest.name, "package.json");
-    if (fs.existsSync(installedPath) === false) {
-      // 本仓库多机器同步（见 INSTALL.md §16）：这一列记的是「发布 / 实测那台机器」的已装值。
-      // 本机没装不等于索引写错了，只是这台机器无从核对——与上面 canMeasure 缺失同款处理，
-      // 出声说明而不是猜。装了的机器仍然逐字核对（下面两行），那条不受影响。
-      if (claimed !== null) {
-        notes.push(`${name}: 本机未装（${installedRoot} 下没有该包），已装列 ${claimed[1]} 未核对`);
-      }
-      continue;
-    }
-    const installed = JSON.parse(fs.readFileSync(installedPath, "utf8")).version;
-    if (claimed === null) problems.push(`${name}: 已装列读不出加粗版本号（应形如 **0.2.0**），无法与实测 ${installed} 核对`);
-    else if (claimed[1] !== installed) problems.push(`${name}: 索引「已装版本」= ${claimed[1]}，profile 实测 = ${installed}`);
   }
 
   for (const dir of rowByDir.keys()) {
     if (fs.existsSync(path.join(root, dir)) === false) problems.push(`索引指向不存在的目录 ${dir}/`);
   }
-  return { problems, notes };
+  return { problems };
 }
 
 /**
@@ -176,7 +145,6 @@ for (const dir of plugins) {
 
 // Repo-level table check: the index is documentation, so no plugin can police it.
 const index = checkPluginIndex(plugins);
-for (const note of index.notes) console.log(`\n注：${note}`);
 if (index.problems.length > 0) {
   console.log("\n=== README 插件索引 ===");
   for (const problem of index.problems) console.log(`  ✗ ${problem}`);
@@ -184,7 +152,7 @@ if (index.problems.length > 0) {
 outcomes.push({
   name: "README 插件索引",
   ok: index.problems.length === 0,
-  note: index.problems.length === 0 ? "源码列与已装列均与实测一致" : `${index.problems.length} 处与实测不符`,
+  note: index.problems.length === 0 ? "源码版本列与各插件 package.json 一致" : `${index.problems.length} 处与 package.json 不符`,
 });
 
 // Repo-level gate for the runtime verifier itself. `verify-live.mjs` is the thing that

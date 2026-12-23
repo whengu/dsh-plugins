@@ -21,12 +21,12 @@
 
 | 项 | 状态 |
 |---|---|
-| 安装 | `web` profile。本文不记版本号，现查：`dsh plugin --profile web why dsh-subagent-wait-reminder` |
-| 装载 | 已进 `dsh.profile.bundles`，重启冷载实测有效 |
+| 安装 | 不写进文档；装没装、装的是哪版现查：`dsh plugin --profile web why dsh-subagent-wait-reminder` |
+| 装载 | 现查：`dsh plugin --profile web why dsh-subagent-wait-reminder` 与 profile 的 `dsh.profile.bundles` |
 | 生产验证 | 提醒真机记录见 README「生产验证记录」（那批记录是 0.1.x 的时代，判据仍适用） |
 | 静态评审 | 0.1.x：v1 FAIL → v2 PASS → v3 PASS（v3 覆盖可安装形态与 step 闩）。0.2.0：第一轮盲审**撤回**（设计前提被推翻，见 §8）；r4 盲审 **READY / 0 阻塞**，10 项 finding 全在文档层，已按其修订（F1 行号出处失效是作者失败） |
-| 源码版本 | 0.2.6：开关值只在代码 `SWITCHES`（`poll: false` / `wait: true`），**无 `Config`、无配置通道**；`cordis.patch.yml` 只描述行；文案一句话；派发不注入。打包与安装状态现查 `dist\` 与 `dsh plugin why` |
-| 自动化测试 | `pnpm check` 47 例全绿（提醒 33 + 中断 14）；变异验证提醒侧 5/5、中断侧 7/7 命中（§6）；r4 评审者另起 13 个变异体 **13/13 全杀**，覆盖面比自测宽。**跑测试要求本机装有 dsh**（取真 `defineTool`，首行会打印用了哪份安装） |
+| 源码版本 | 以 `package.json` 为准；开关值只在代码 `SWITCHES`（`poll: false` / `wait: true`），**无 `Config`、无配置通道**；`cordis.patch.yml` 只描述行；文案一句话；派发不注入。打包与安装状态现查 `dist\` 与 `dsh plugin why` |
+| 自动化测试 | `pnpm check`（以退出码与输出为准）；变异验证与评审记录见 §6 与对应评审文档。**跑测试要求本机装有 dsh**（取真 `defineTool`，首行会打印用了哪份安装） |
 | 待办 | 无未闭合项。下一版若动代码：重冻结 §3 哈希 → 定向复审改动面 → `pnpm pack`（不覆盖旧 tgz）→ 安装（走 `plugin_manager` 的 `remove_bundle` + `install_bundle`，见 §8 的 0.2.1 条目）→ 真机验收 |
 
 ## 3. 资产地图（哈希为 SHA256 前 16 位，交接时点快照）
@@ -64,14 +64,13 @@
 
 > 默认 `$DSH_HOME` 为 `~/.dsh`；随机器而异，不写死。
 
-- **2026-12-04 现查**：版本 0.1.2；`lib\index.js` = `DB9B27D4168C6894`、`package.json` = `271C84E4F2830827`、`README.md` = `E90FD47DBED31F0F`。
-- **现在两边不一致是预期**：源码已 0.2.0 且未安装（§2 与 §3 的 2026-12-04 注记）。0.1.x 时代两边 `lib\index.js` 逐字节一致（`878A22AB18B45554`）——那条对照只对 0.1.x 的副本有意义，别再拿它对 0.2.0。
+- 运行副本的版本与文件哈希一律现查：`dsh plugin --profile web why dsh-subagent-wait-reminder`，再与源码逐文件/哈希比对；文档不记读数（带日期的历史快照见下文各注记）。
 - `package.json` 经 `pnpm pack` 会规范化键序，源码与副本**字段与值一致即可**，别把键序差异当事故。
 - 复查命令是通用写法（用 `$DSH_HOME` 与当前目录拼接，不含写死的本机路径），见 README「运行副本与源码的同步状态」。
 
 ### profile 登记（安装状态的事实记录处）
 
-- `$DSH_HOME/profiles/web/package.json`：`dependencies` 中 `dsh-subagent-wait-reminder` 指向**本机** tgz 绝对路径（各机器不同）；`dsh.profile.bundles` 数组含本包名。
+- `$DSH_HOME/profiles/web/package.json`：`dependencies` 中 `dsh-subagent-wait-reminder` 指向**本机** tgz 绝对路径（各机器不同）；是否在 `dsh.profile.bundles` 里现查。
 - 改动这两个记录的唯一合法途径是 `dsh plugin --profile web add/remove`，**禁止手工编辑**。
 
 > **2026-12-04 中断工具（0.2.0）**（装没装现查 `dsh plugin --profile web why dsh-subagent-wait-reminder`）：本插件职责从「只注入提醒」扩为「提醒 + 注册 `interrupt_agent`」——dsh 自 v0.2.2-rc.1 起在自带组合里关掉该工具，官方唯一重开路径是整体重述 preset 声明（用户否决：维护地狱，见决策 0009 与 preset 注册表 README 的限制节）。动机、被否决方案与逐条出处见 `PLAN-v0.2.0.md` 和 README「中断工具」节。改动面：`lib/index.js` 加 `inject = ['tools','subagents']` 与工具注册（**用宿主的 defineTool**，注册排在挂监听器之前，失败即抛）；`package.json` 加 optional peer `@deepseek-ai/dsh-tools`、`engines.dsh` 收紧到 `>=0.2.2-rc.5`、两个测试脚本带 `--test-isolation=none`；两个测试套件都经 `test/host-packages.mjs` 取真宿主模块，提醒套件的桩 context 另补两个注入服务。**`cordis.patch.yml` 未改**，`files` 白名单未改（`test/`、`scripts/`、`PLAN-*.md` 不进包），装载形态与 0.1.2 相同。中途换过一次实现：前几版手写 definition + schema 基线，其前提「宿主包在宿主外解析不到、因此不可测」被 `dsh-read-img` 推翻（它正是这样 import 且在线上跑着），故改回宿主的 `defineTool`；被撤回的那轮盲审独立比对过，手写件与官方产物逐字等价——换法是为了不养第二份实现，不是说那份实现有错。当时哈希：`lib/index.js` `38B575EB95498400`（15172 B），其余文件的哈希见 §3 资产表（同一冻结时点）。**未验证项 P2/P3 见 PLAN §3，不得据此注记宣布生效。**$
