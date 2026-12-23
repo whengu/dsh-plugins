@@ -34,6 +34,6 @@
 
 ## 维护手册
 
-- 升级：改 `index.js` → 递增 `package.json` version → `node --test` → `pnpm pack --pack-destination dist` → `dsh plugin --profile web add ./dist/<新版本>.tgz`。Host 宿主代码替换是否热生效别猜：本插件行为探针是 `live-sessions.json` mtime 前进（≤5 分钟）与 audit.jsonl 新 sweep 条目；探不到才重启 Host。
+- 升级：改 `index.js` → 递增 `package.json` version → `node --test` → `pnpm pack --pack-destination dist` → 官方 `plugin_manager` `remove_bundle` + `install_bundle`（target 传绝对 tarball 路径）。Host 宿主代码替换是否热生效别猜：本插件行为探针是 `live-sessions.json` mtime 前进（≤5 分钟）与 audit.jsonl 新 sweep 条目；探不到才重启 Host。
 - 回滚：装回 dist 里旧版本 tgz（不删 dist）。
 - 排错：`dsh-dump.sh` 出现 `skipping profile bundle "browser-tab-lifecycle"` = 安装形态又坏了（八成是有人用 link/目录重装），照 §0 重走 tarball 流程。

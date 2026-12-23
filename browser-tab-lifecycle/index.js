@@ -9,6 +9,9 @@ export const inject = ['sessions']
 
 const MAX_TIMER_MS = 2_147_483_647
 const SWEEPER_KILL_GRACE_MS = 1000
+const RENAME_RETRY_LIMIT = 50
+const RENAME_RETRY_DELAY_MS = 5
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
 const CONFIG_KEYS = ['baseDir', 'sweeperPath', 'sweepIntervalMs', 'sweepTimeoutMs']
 
 function configError(field, expectation) {
@@ -77,12 +80,23 @@ async function writeSnapshotAtomically(liveFile, snapshot, isCurrent) {
     // Do not publish a snapshot from an instance that was disposed while the
     // temporary file was being written. An already-issued rename is drained by
     // the owning disposer before Cordis completes unload.
-    if (!isCurrent()) {
-      await fsPromises.unlink(temporary).catch(() => {})
-      return false
+    for (let attempt = 0; ; attempt += 1) {
+      if (!isCurrent()) {
+        await fsPromises.unlink(temporary).catch(() => {})
+        return false
+      }
+      try {
+        await fsPromises.rename(temporary, liveFile)
+        return true
+      } catch (error) {
+        // On Windows a concurrent reader can block ReplaceFile for a short
+        // time (EPERM/EACCES/EBUSY). Retry the same atomic rename for a bounded
+        // window; never fall back to writing the live file in place.
+        const code = error?.code
+        if (!RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_LIMIT) throw error
+        await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAY_MS))
+      }
     }
-    await fsPromises.rename(temporary, liveFile)
-    return true
   } catch (error) {
     if (handle) await handle.close().catch(() => {})
     await fsPromises.unlink(temporary).catch(() => {})
@@ -253,15 +267,17 @@ export async function apply(ctx, config) {
       return
     }
     if (disposed || running) return
-    try {
-      if (!await hasManagedLedger(settings.baseDir)) return
-    } catch (error) {
-      if (!disposed) warn(ctx, 'tab ledger inspection', error)
-      return
-    }
-
+    // Keep the check and the flag update in the same synchronous turn; a
+    // ledger read between them lets two simultaneous requests both pass.
     running = true
     try {
+      try {
+        if (!await hasManagedLedger(settings.baseDir)) return
+      } catch (error) {
+        if (!disposed) warn(ctx, 'tab ledger inspection', error)
+        return
+      }
+      if (disposed) return
       await runSweeper(
         settings.sweeperPath,
         settings.baseDir,

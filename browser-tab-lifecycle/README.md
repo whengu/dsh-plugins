@@ -1,6 +1,6 @@
 # browser-tab-lifecycle
 
-DSH 0.2.2-rc.5 的 Host-only bundle：把权威活会话列表发布给 agent-browser 台账，并调用已有的 tab sweeper。本 bundle 不打开或关闭浏览器标签，不连接 CDP，也不修改 profile、`/data/bin` 或浏览器状态。
+面向 DSH `>=0.2.2-rc.5` 的 Host-only bundle：把权威活会话列表发布给 agent-browser 台账，并调用已有的 tab sweeper。本 bundle 不打开或关闭浏览器标签，不连接 CDP，也不修改 profile、`/data/bin` 或浏览器状态。
 
 ## 行为边界
 
@@ -44,9 +44,10 @@ DSH 0.2.2-rc.5 的 Host-only bundle：把权威活会话列表发布给 agent-br
 
 ## 并发、失败与清理
 
-- `running` 标志覆盖整个 sweeper 进程生命周期，防止周期和 disposed 回调重入。
+- `running` 检查与置位在同一个同步段内完成，之后才做台账检查和启动 sweeper；防止周期和 disposed 回调重入，同时重叠请求仍先刷新 live 文件。
 - 重叠请求仍会先刷新 live 文件；如果已有 sweep 在运行，则本次不启动第二个进程，由后续周期继续兜底。
 - sweeper 以 `execFile` 调用，不经过 shell，参数为 `--base-dir <baseDir> --live-file <liveFile>`，超时使用 `sweepTimeoutMs`，输出上限为 1 MiB。
+- Windows 并发读者可能让原子 rename 返回 `EPERM` / `EACCES` / `EBUSY`；以 5ms 间隔最多重试 50 次，重试期间检查 generation，不原地写 live 文件。
 - 后台失败只记录固定短语和安全错误码，不把 `error.message`、stdout 或 stderr 写入日志。
 - listener 注册在父 context；`inject` 仍只声明 `sessions`。timer 通过父 effect 持有的 `ctx.inject(['timer'], …)` 子 fiber 获取，并在子 context 调用 `ctx.interval`，符合 Cordis 的 service-gated mixin 规则。
 - disposer 先禁止新工作，再移除 listener/timer 子 fiber，然后等待在途 live 写入与 sweeper 全部结束；重复调用不会重复清理。
@@ -77,9 +78,9 @@ npm test
 
 ```sh
 cd dsh-plugins/browser-tab-lifecycle
-node --test                                    # 24 条自测必须全过
+node --test                                    # 26 条自测必须全过
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/browser-tab-lifecycle-<版本>.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/browser-tab-lifecycle-<版本>.tgz
 ```
 
 功能验证：bundle 活着 = `~/.agent-browser/.shim/tab-ledger/live-sessions.json` 的 mtime 随周期（默认 5 分钟）前进；sweep 动作见同目录 `audit.jsonl`。

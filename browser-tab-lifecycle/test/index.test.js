@@ -430,6 +430,38 @@ test('running flag prevents overlapping sweeps but overlapping requests still re
   await waitFor(() => calls.length === 2, 'sweep after running flag resets')
 })
 
+test('simultaneous requests cannot both pass the running check', async (t) => {
+  const baseDir = await makeTempDir(t)
+  const calls = mockExecFile(t)
+  const harness = mockContext(['session-a', 'session-b'])
+  const dispose = await apply(harness.ctx, { baseDir, sweeperPath: '/mock/sweeper' })
+  t.after(dispose)
+  await seedManagedLedger(baseDir)
+
+  const originalReaddir = fsPromises.readdir.bind(fsPromises)
+  let releaseFirst
+  let firstBlocked = false
+  t.mock.method(fsPromises, 'readdir', async (...args) => {
+    if (!firstBlocked) {
+      firstBlocked = true
+      await new Promise((resolve) => { releaseFirst = resolve })
+    }
+    return originalReaddir(...args)
+  })
+
+  harness.intervals[0].callback()
+  await waitFor(() => firstBlocked, 'first ledger inspection')
+  harness.setSessions(['session-a'])
+  harness.emit('session/disposed', { id: 'session-b' })
+  await waitForAsync(async () => (await readSnapshot(baseDir)).sessions.length === 1, 'second authority refresh')
+  assert.equal(calls.length, 0, 'second request must not start another sweeper')
+
+  releaseFirst()
+  await waitFor(() => calls.length === 1, 'first sweep')
+  await nextTurn()
+  assert.equal(calls.length, 1, 'only one sweeper may run')
+})
+
 test('sweeper rejection is contained and redacted, and does not wedge the running flag', async (t) => {
   const baseDir = await makeTempDir(t)
   let invocation = 0
@@ -769,6 +801,26 @@ test('startup redaction survives an error whose code getter throws', async (t) =
   assert.equal(harness.listeners.get('session/disposed').size, 0)
 })
 
+test('retries a transient rename failure without losing the snapshot', async (t) => {
+  const baseDir = await makeTempDir(t)
+  mockExecFile(t)
+  const harness = mockContext(['session-a'])
+  const originalRename = fsPromises.rename.bind(fsPromises)
+  let attempts = 0
+  t.mock.method(fsPromises, 'rename', async (...args) => {
+    attempts += 1
+    if (attempts <= 2) {
+      throw Object.assign(new Error('reader holds live file'), { code: 'EPERM' })
+    }
+    return originalRename(...args)
+  })
+
+  const dispose = await apply(harness.ctx, { baseDir, sweeperPath: '/mock/sweeper' })
+  t.after(dispose)
+  assert.equal(attempts, 3)
+  assert.deepEqual((await readSnapshot(baseDir)).sessions, ['session-a'])
+})
+
 test('manifest, locales, detail documents, and original SVG resources are complete', async () => {
   const manifest = JSON.parse(await readFile(path.join(pluginRoot, 'package.json'), 'utf8'))
   assert.equal(manifest.type, 'module')
@@ -776,7 +828,7 @@ test('manifest, locales, detail documents, and original SVG resources are comple
   assert.equal(manifest.exports['./icon'], './icon.svg')
   assert.equal(manifest.exports['./locale/*.json'], './locale/*.json')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
-  assert.equal(manifest.engines.dsh, '0.2.2-rc.5')
+  assert.equal(manifest.engines.dsh, '>=0.2.2-rc.5')
   assert.equal(manifest.engines.node, '>=24.9.0')
   assert.equal(manifest.dependencies, undefined)
   for (const required of [

@@ -45,7 +45,7 @@ push 被拒（`rejected (fetch first)`）不是意外，是并发改同一仓库
 | [dsh-auto-continue](dsh-auto-continue/) | 纯 host 半边 | 0.1.0 | [README](dsh-auto-continue/README.md) · [HANDOFF](dsh-auto-continue/HANDOFF.md) |
 | [dsh-ask-user-timed](dsh-ask-user-timed/) | 纯 host 半边 | 0.1.2 | [README](dsh-ask-user-timed/README.md) · [HANDOFF](dsh-ask-user-timed/HANDOFF.md) |
 | [dsh-drift-watch](dsh-drift-watch/) | host + client 双半边 | 0.6.0 | [README](dsh-drift-watch/README.md) · [HANDOFF](dsh-drift-watch/HANDOFF.md) |
-| [browser-tab-lifecycle](browser-tab-lifecycle/) | 纯 host 半边 | 1.0.2 | [README](browser-tab-lifecycle/README.md) · [HANDOFF](browser-tab-lifecycle/HANDOFF.md) |
+| [browser-tab-lifecycle](browser-tab-lifecycle/) | 纯 host 半边 | 1.0.4 | [README](browser-tab-lifecycle/README.md) · [HANDOFF](browser-tab-lifecycle/HANDOFF.md) |
 | [dsh-mcp-tool-groups](dsh-mcp-tool-groups/) | host + client 双半边 | 0.3.5 | [README](dsh-mcp-tool-groups/README.md) · [HANDOFF](dsh-mcp-tool-groups/HANDOFF.md) |
 
 > 索引只记**源码版本**（该目录 `package.json` 的 `version`），由 `node scripts/check-all.mjs` 逐行核对。**装没装、装的是哪版、生效没有，一律用官方 `plugin_manager` 工具现查（`list_bundles` / `list_plugins`），不写进文档**。这些读数随机器与时间变化，写进文档就会过期。路径用 `$DSH_HOME/...` 这类可移植表述，见 [INSTALL.md §16.7](INSTALL.md#167-文档不要写死本机路径)。
