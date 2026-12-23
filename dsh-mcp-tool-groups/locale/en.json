@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "MCP tool groups",
+    "description": "Hide MCP tools by group; each group has a loader tool that reveals its tools only to the calling agent. Add, delete, or edit any number of groups on the Plugins-page row form using DSH's official plugin configuration; the browser group and the remote SiYuan note group are enabled by default."
+  }
+}

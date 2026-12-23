@@ -1,0 +1,10 @@
+# dsh-mcp-tool-groups bundle for DeepSeek Harness.
+# 按组按需加载 MCP 工具：组内工具默认隐藏，每组一个 loader 工具，调用后该组工具进入
+# 调用者 agent 的工具列表。只改变工具可见性以节省上下文，不做权限/审批/拦截。
+#
+# 分组配置走 DSH 官方插件配置（Config + volatile）：在 Web 的插件页该行的「配置」
+# 页面编辑，由 settings/config-editor 写入 profile 或 home 的 cordis.patch.yml；
+# 省略 groups 时使用内置默认 browser 与远程思源笔记 note 两组。
+- insert:
+    - id: mcp-tool-groups
+      name: 'dsh-mcp-tool-groups'
