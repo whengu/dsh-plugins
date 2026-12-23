@@ -25,7 +25,7 @@
 ## 安装
 
 ```powershell
-dsh plugin --profile web add file:D:/Users/guwh/Documents/deepseek-harness/default-workspace/dsh-plugins/dsh-ask-user-timed
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/dsh-ask-user-timed-<版本>.tgz（不要传源码目录）
 ```
 
 装完对**新的工具调用**立即生效：web profile 启用了 HMR，profile 配置变更热加载、插件重新 `apply`；只有安装结果报 `restart-required` 时才需要重启 dsh web。
@@ -70,7 +70,7 @@ dsh plugin --profile web add file:D:/Users/guwh/Documents/deepseek-harness/defau
 ## 回滚
 
 ```powershell
-dsh plugin --profile web remove dsh-ask-user-timed
+# plugin_manager: action=remove_bundle, target=dsh-ask-user-timed
 ```
 
 然后移除即可，同样由 HMR 热加载生效。preset 从未被改动，回滚不会留下任何残留。

@@ -187,11 +187,11 @@ tar -tzf dist\dsh-subagent-wait-reminder-<版本>.tgz   # 条目带 package/ 前
 ### 安装 / 升级（每次发版递增版本号）
 
 ```powershell
-# 方式 A：本机打包后安装（站在本插件目录里）
-dsh plugin --profile web add ./dist/dsh-subagent-wait-reminder-<版本>.tgz   # 用 ./ 相对路径
+# 方式 A：本机打包后安装（官方 plugin_manager，传绝对 tarball 路径）
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/dsh-subagent-wait-reminder-<版本>.tgz
 
-# 方式 B：git 源直接安装（免打包、不产生 dist/，任何目录执行，需联网）
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 40 位 SHA>&path:/dsh-subagent-wait-reminder"
+# 方式 B：git 源直接安装（免打包、不产生 dist/，需联网）
+# plugin_manager: action=install_bundle, target="git+https://github.com/whengu/dsh-plugins.git#<完整 40 位 SHA>&path:/dsh-subagent-wait-reminder"
 ```
 
 两种方式等效，可各机器混用；对比与取舍见仓库根 [INSTALL.md §11.2](../INSTALL.md#112-两种方式怎么选)，方式 B 的验证状态见 [§11.4](../INSTALL.md#114-方式-bgit-源直接安装)。本插件是**纯 Host 侧**插件（无 `dsh.client`）：生效与否**按上面的判据现查**（拿只有新代码会产生的可观察输出作证），不要条件反射重启——重启 web profile 会带走正在跑的会话。也不涉及浏览器 `Ctrl+F5`。
@@ -210,9 +210,8 @@ dsh --profile web --dump-config    # 应有本包 patch 插入的 entry
 ### 回滚 / 卸载
 
 ```powershell
-# 站在本插件目录里，装回本机 dist/ 中的旧版本
-dsh plugin --profile web add ./dist/dsh-subagent-wait-reminder-<旧版本>.tgz   # 回滚到旧版
-dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 彻底移除
+# 用 plugin_manager: remove_bundle → install_bundle（target 传本机旧包绝对路径）  # 回滚到旧版
+# plugin_manager: action=remove_bundle, target=dsh-subagent-wait-reminder                    # 彻底移除
 ```
 
 不要改源码当回滚用——源码与运行副本无任何链接。
@@ -232,7 +231,7 @@ dsh plugin --profile web remove dsh-subagent-wait-reminder                    # 
 4. 确认安装形态：`(Get-Item <安装副本目录> -Force).LinkType` 为空——若是 Junction/SymbolicLink，说明被目录/link 安装污染，按仓库根 [INSTALL.md](../INSTALL.md) 第 5 节处理。
 5. 都正常仍无提醒 → 升级 dsh 后可能命中版本耦合点（README“机制”表写的是 grep 查法，不写行号；行号随版本漂移，所以只给锚点），按新版本重新核对事件契约。
 
-回滚：`dsh plugin --profile web remove dsh-subagent-wait-reminder`。回装旧版用本机 `dist\` 里的历史 tgz（有哪些现查 `Get-ChildItem dist\`，本文不记清单）；**装回旧版也必须走 `dsh plugin add`**，不要手工改 profile 的依赖与 bundles 记录（卸载与回装的铁律见仓库根 [INSTALL.md](../INSTALL.md)）。
+回滚：`plugin_manager` `remove_bundle`。回装旧版用本机 `dist\` 里的历史 tgz（有哪些现查 `Get-ChildItem dist\`，本文不记清单）；**装回旧版也必须走官方 `plugin_manager` 工具（`remove_bundle` + `install_bundle` 传绝对 tarball 路径）**，不要手工改 profile 的依赖与 bundles 记录（卸载与回装的铁律见仓库根 [INSTALL.md](../INSTALL.md)）。
 
 ## 版本
 

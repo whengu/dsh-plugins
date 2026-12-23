@@ -87,7 +87,7 @@ node scripts/check.mjs
 
 ### 发版
 
-递增 `package.json` 的 `version` → 重跑上面三条 → `pnpm pack --pack-destination dist` → `dsh plugin --profile web add ./dist/dsh-auto-continue-<版本>.tgz`。安装由用户执行，见仓库根 `INSTALL.md`。
+递增 `package.json` 的 `version` → 重跑上面三条 → `pnpm pack --pack-destination dist` → 官方 `plugin_manager` `install_bundle`（target 传绝对 tarball 路径）。安装由用户执行，见仓库根 `INSTALL.md`。
 
 ### 怎么确认它在工作
 

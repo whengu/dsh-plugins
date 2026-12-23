@@ -61,7 +61,7 @@
 
 - 运行环境：当前安装的 DSH（0.3.0-rc.4，`web` profile）及其公开插件能力；DSH 升级后按插件仓库惯例复核。
 - 纯 Host 插件，无浏览器半边（除非实现确需 UI）。
-- 仓库规约：放在 `dsh-plugins` 单仓（目录名=包名）；遵循仓库 `INSTALL.md` 的插件包结构（`package.json` 的 `dsh.bundle.patch` / `engines.dsh` / `files` 白名单、`cordis.patch.yml`、`lib/index.js`、`README.md`、`HANDOFF.md`、测试/检查脚本）；通过仓库的 `node scripts/check-all.mjs`；安装走 `dsh plugin --profile web add ./dist/<tgz>`，不手工编辑 profile；源码与已安装副本隔离。
+- 仓库规约：放在 `dsh-plugins` 单仓（目录名=包名）；遵循仓库 `INSTALL.md` 的插件包结构（`package.json` 的 `dsh.bundle.patch` / `engines.dsh` / `files` 白名单、`cordis.patch.yml`、`lib/index.js`、`README.md`、`HANDOFF.md`、测试/检查脚本）；通过仓库的 `node scripts/check-all.mjs`；安装走官方 `plugin_manager` 工具（`install_bundle` 传绝对 tarball 路径，不用目录路径），不手工编辑 profile；源码与已安装副本隔离。
 - 不得修改 DSH / mcp-client 源码或用 node_modules 补丁实现；不得依赖未公开的运行时字段或改写对话声明（见 §8）。
 - 工具名是模型可见名，须符合 DSH/DeepSeek 的函数名约束；中文只用于 loader 的 `description`（例如「加载浏览器操作工具」）。
 - 最小依赖：能用 Node 内建和 DSH 已提供的包就不引入第三方。

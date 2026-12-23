@@ -71,7 +71,7 @@
 ### profile 登记（安装状态的事实记录处）
 
 - `$DSH_HOME/profiles/web/package.json`：`dependencies` 中 `dsh-subagent-wait-reminder` 指向**本机** tgz 绝对路径（各机器不同）；是否在 `dsh.profile.bundles` 里现查。
-- 改动这两个记录的唯一合法途径是 `dsh plugin --profile web add/remove`，**禁止手工编辑**。
+- 改动这两个记录的唯一合法途径是官方 `plugin_manager` 工具（`install_bundle` / `remove_bundle` / `set_bundle`），**禁止手工编辑**。
 
 > **2026-12-04 中断工具（0.2.0）**（装没装现查 `dsh plugin --profile web why dsh-subagent-wait-reminder`）：本插件职责从「只注入提醒」扩为「提醒 + 注册 `interrupt_agent`」——dsh 自 v0.2.2-rc.1 起在自带组合里关掉该工具，官方唯一重开路径是整体重述 preset 声明（用户否决：维护地狱，见决策 0009 与 preset 注册表 README 的限制节）。动机、被否决方案与逐条出处见 `PLAN-v0.2.0.md` 和 README「中断工具」节。改动面：`lib/index.js` 加 `inject = ['tools','subagents']` 与工具注册（**用宿主的 defineTool**，注册排在挂监听器之前，失败即抛）；`package.json` 加 optional peer `@deepseek-ai/dsh-tools`、`engines.dsh` 收紧到 `>=0.2.2-rc.5`、两个测试脚本带 `--test-isolation=none`；两个测试套件都经 `test/host-packages.mjs` 取真宿主模块，提醒套件的桩 context 另补两个注入服务。**`cordis.patch.yml` 未改**，`files` 白名单未改（`test/`、`scripts/`、`PLAN-*.md` 不进包），装载形态与 0.1.2 相同。中途换过一次实现：前几版手写 definition + schema 基线，其前提「宿主包在宿主外解析不到、因此不可测」被 `dsh-read-img` 推翻（它正是这样 import 且在线上跑着），故改回宿主的 `defineTool`；被撤回的那轮盲审独立比对过，手写件与官方产物逐字等价——换法是为了不养第二份实现，不是说那份实现有错。当时哈希：`lib/index.js` `38B575EB95498400`（15172 B），其余文件的哈希见 §3 资产表（同一冻结时点）。**未验证项 P2/P3 见 PLAN §3，不得据此注记宣布生效。**$
 
@@ -171,8 +171,8 @@ dsh plugin --profile web add ./dist/dsh-subagent-wait-reminder-0.1.1.tgz
 
 ### 回滚 / 卸载
 
-- 回滚到旧版：`dsh plugin --profile web add ./dist/dsh-subagent-wait-reminder-<旧版本>.tgz`（站在插件目录里）。
-- 彻底移除：`dsh plugin --profile web remove dsh-subagent-wait-reminder`。
+- 回滚到旧版：`plugin_manager` `remove_bundle` + `install_bundle`（target 传本机旧包绝对路径）。
+- 彻底移除：`plugin_manager` `remove_bundle`。
 - 不要改源码当回滚用——源码与运行副本无任何链接。
 
 ### 打包与安装副本怎么比才对

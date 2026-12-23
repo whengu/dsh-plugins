@@ -1,6 +1,6 @@
 {
   "name": "dsh-mcp-tool-groups",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "Hide grouped MCP tools by default; each group has a loader tool that reveals its tools only to the calling Agent. Any number of groups can be edited on the official Plugins-page config form; the default browser and remote SiYuan note groups are enabled by default.",
   "type": "module",

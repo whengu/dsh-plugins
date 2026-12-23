@@ -73,11 +73,11 @@
 # 站在本插件目录里
 pnpm check
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/dsh-turn-stats-<版本>.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/dsh-turn-stats-<版本>.tgz
 # 然后：浏览器 Ctrl+F5；宿主半边先按上面的 checkpoint 判据现查，不确定再重启 Host
 ```
 
-卸载：`dsh plugin --profile web remove dsh-turn-stats`。
+卸载：`plugin_manager` `remove_bundle`，`target=dsh-turn-stats`。
 
 **插件管理页的标题/描述走 `locale/{en,zh}.json` 的 `meta.title` / `meta.description`**（宿主 `readPluginMeta` → `dictionariesOf`，空值会被 `textOf` 拒掉并回落 `package.json` 的英文名）。0.2.0 之前这两条文案写在客户端字典里，**没有任何读取点**，管理页一直在显示英文 description——0.3.0 起文案搬到这里，`scripts/check.mjs` 第 7 条把里面的「最近 N 次 / last N calls」钉到宿主 `DEFAULT_WINDOW`、把「最多 M 次 / up to M」钉到宿主 `RECENT_WINDOW`（任一处漂移即红），并把两侧 `WINDOW_PRESETS` / `DEFAULT_WINDOW` 常量钉成同一份。
 

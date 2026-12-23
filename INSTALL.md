@@ -4,7 +4,7 @@
 >
 > 本文件是**本仓库所有插件共用的唯一安装权威**：安装铁律、为什么禁 `link:`、发版流程、排错表、目录骨架、单仓库管理。插件自己的具体命令在各插件 `README.md` 的「安装」节。
 >
-> ⚠️ **本规约在若干处有意偏离 DSH 官方默认做法**（`link:` 安装、安装入口、客户端依赖）。**官方权威出处、原文引用、以及每处偏离的原因与代价，全部记在 [§15 官方口径与偏离记录](#15-官方口径与偏离记录)。** 动手前先读那一节，不要把我们仓库的取舍误当成 DSH 的规则。
+> ⚠️ **本规约在若干处比 DSH 官方默认做法更严**（禁目录/`link:` 发布、自带客户端控件）。**插件管理一律用官方 `plugin_manager` 工具**，但发布时传**绝对 tarball 路径**而非目录，以保持源码与安装副本隔离。官方权威出处、原文引用与取舍记在 [§15 官方口径与偏离记录](#15-官方口径与偏离记录)。
 >
 > 本文由 AI 编写（DeepSeek 编程智能体）。命令均在本机实测，机制对照 DSH `0.2.2-rc.1` 源码核对（pnpm `12.9.1`，Windows）。
 > 沿革：`dsh-ability-strip/INSTALL.md`（2026-10-28）→ 工作区级 `dsh-plugin-dev-guide.md`（2026-11-03）→ 本仓库根 `INSTALL.md`（2026-11-04，收入仓库以保证仓库自洽）→ 2026-11-09 补入官方口径与偏离记录。
@@ -64,7 +64,7 @@ pnpm 文档原话：从目录安装「会在 `node_modules` 里创建符号链�
     ▼
 dist/<包名>-<版本>.tgz                （发布介质：一旦发布就不要覆盖）
     │
-    │  dsh plugin --profile web add   —— 解包拷贝
+    │  plugin_manager install_bundle（绝对 tarball 路径）  —— 解包拷贝
     ▼
 $DSH_HOME/profiles/web/node_modules/<包名>/   （运行副本：Host/浏览器只读这里）
 ```
@@ -105,8 +105,9 @@ pnpm pack --pack-destination dist
 # 有 verify-pack 脚本的插件跑一遍校验
 node scripts/verify-pack.mjs dist\<包名>-<新版本>.tgz
 
-# 2. 装进线上 profile（站在插件目录里，用 ./ 相对路径）
-dsh plugin --profile web add ./dist/<包名>-<新版本>.tgz
+# 2. 用官方 plugin_manager 工具安装（target 传本机绝对 tarball 路径）
+#    plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/<包名>-<新版本>.tgz
+#    同一包换版本：先 remove_bundle，再 install_bundle
 
 # 3. 浏览器 Ctrl+F5 硬刷新（纯 Host 侧插件不需要）
 ```
@@ -116,8 +117,7 @@ dsh plugin --profile web add ./dist/<包名>-<新版本>.tgz
 旧版本的 tarball 还留着，直接装回旧包即可（不要试图改回源码）：
 
 ```powershell
-# 站在插件目录里
-dsh plugin --profile web add ./dist/<包名>-<旧版本>.tgz
+# 用官方 plugin_manager 工具：先 remove_bundle，再 install_bundle 传旧包绝对路径
 ```
 
 ---
@@ -126,28 +126,28 @@ dsh plugin --profile web add ./dist/<包名>-<旧版本>.tgz
 
 有两种安装方式，**任选一种**（跨机器场景见第 11 节的完整对比与流程）：
 
-**方式 A：本机打包后安装（本节详述）**
+**方式 A：本机打包后安装（本节详述；用官方 `plugin_manager` 工具）**
 
 ```powershell
 cd <仓库目录>/<插件目录>
 pnpm pack --pack-destination dist
 tar -tzf dist\<包名>-<版本>.tgz        # 确认 lib/、cordis.patch.yml 都在
-dsh plugin --profile web add ./dist/<包名>-<版本>.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/<包名>-<版本>.tgz
 # 浏览器 Ctrl+F5（有浏览器半边的插件）
 ```
 
 **方式 B：git 源直接安装（免打包）**
 
 ```powershell
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 40 位 SHA>&path:/<插件目录>"
+# plugin_manager: action=install_bundle, target="git+https://github.com/whengu/dsh-plugins.git#<完整 40 位 SHA>&path:/<插件目录>"
 # 浏览器 Ctrl+F5（有浏览器半边的插件）
 ```
 
 要点：
 
-- **`--profile` 必填**，且必须和实际启动的 profile 一致（`dsh web` 就是 `dsh --profile web` 的简写，所以安装时用 `--profile web`）。
-- **方式 A 的路径写法**：站在插件目录里用 `./dist/<包名>-<版本>.tgz`。CLI 会把以 `.`/`..` 开头的路径按当前目录锚定成绝对路径再交给 pnpm；**裸相对路径（`dist/x.tgz`）不会被锚定**，会解析到 profile 目录而失败。绝对路径也能用，但不要写进文档或脚本——各机器路径不同。
-- **方式 B 的写法要点**：SHA 用完整 40 位；不需要站在插件目录里；只能装远端已有的 commit。详细说明与验证状态见 §11.4。
+- **走官方 `plugin_manager` 工具**，它作用于当前运行的 profile，不手写 profile 文件、不在 profile 目录跑 pnpm；结果看 `application` / `warnings` / `restart-required`。
+- **方式 A 的 `target` 必须是本机绝对 tarball 路径**（`parseInstallSpec` 拒绝相对路径），不要写进仓库文档或脚本——各机器路径不同；执行时用当前机器的真实路径。
+- **方式 B 的写法要点**：SHA 用完整 40 位；只能装远端已有的 commit。详细说明与验证状态见 §11.4。
 - `dsh plugin` 会把参数原样转发给 profile 目录里的 pnpm，然后：检查 `engines.dsh` 兼容性 → 把声明了 `dsh.bundle.patch` 的包追加进 `dsh.profile.bundles`。
 - 第一次对不存在的 profile 名执行会自动初始化一个空 profile——这很容易造成「装到了幽灵 profile、页面永远没效果」的困惑。务必用实际启动的那个 profile 名；**不要为了测试新建 profile**。
 - **重启规则（按改的是哪一半区分，别一概而论）**：
@@ -201,21 +201,15 @@ dsh --profile web --dump-config     # 输出里应能看到该包 patch 插入�
 
 ## 6. 升级 / 卸载
 
-```powershell
-# 方式 A：改版本号 → 打包 → 重新 add（同名包原地替换安装副本）
-# 以下命令都在插件目录里执行
-pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/<包名>-<新版本>.tgz
+统一用官方 `plugin_manager` 工具（见 [§15.2](#152-官方安装入口本仓库使用传-tarball-绝对路径)）：
 
-# 方式 B：改版本号并 push → 用新 commit 重新 add（免打包，任何目录执行）
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<新完整 SHA>&path:/<插件目录>"
-
-# 卸载（两种方式相同）
-dsh plugin --profile web remove <包名>
-```
+- **方式 A（tarball）**：改版本号 → `pnpm pack --pack-destination dist` → `remove_bundle` → `install_bundle`（`target` 传本机绝对 tarball 路径）。同一包已装时直接 `install_bundle` 会被 `already-installed` 拒绝，所以换版本必须先卸再装。
+- **方式 B（git 源）**：改版本号并 push → `remove_bundle` → `install_bundle`（`target` 传完整 SHA 的 git spec，免打包）。
+- **卸载**：`remove_bundle`。
+- **启停**：`set_bundle` / `set_plugin`；**查状态**：`list_bundles` / `list_plugins`。
 
 - **每次发布都递增版本号**，保证 tarball 文件名唯一、且插件 UI 能区分不同构建；不要用同一个文件名覆盖已发布的包。
-- 方式 A 下 `dist/` 不能删：profile 的 `dependencies` 记录的是 tarball 的**本机绝对路径**，之后执行 `dsh plugin install` 还需要这个文件存在。方式 B 不产生 `dist/`。
+- 方式 A 下 `dist/` 不能删：profile 的 `dependencies` 记录的是 tarball 的**本机绝对路径**，之后重新安装还需要这个文件存在。方式 B 不产生 `dist/`。
 - 跨机器的升级/回滚流程见第 11.5、11.6 节。
 - 卸载后同样 `Ctrl+F5`（有浏览器半边的插件）。
 
@@ -225,14 +219,14 @@ dsh plugin --profile web remove <包名>
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `dsh: warning: <包名> declares no dsh.bundle — installed as a plain dependency, not a profile layer` | `package.json` 缺 `dsh.bundle.patch` | 补上，`remove` 后重新 `add` |
+| `dsh: warning: <包名> declares no dsh.bundle — installed as a plain dependency, not a profile layer` | `package.json` 缺 `dsh.bundle.patch` | 补上，`remove_bundle` 后重新 `install_bundle` |
 | `client-modules: <包名> declares dsh.client but exports no "./client" bundle` | 声明了 `dsh.client` 但 `exports` 没有 `./client` | 补 `exports["./client"]` |
-| `dsh: installation rejected: ...`（engines.dsh 不匹配） | 插件声明的 `engines.dsh` 与当前 dsh 不兼容 | 修正声明，或确认风险后 `dsh plugin --profile web allow-version <包名>@<版本> --dsh-version <精确版本> --accept-risk` |
+| `install_bundle` 报版本豁免/引擎不匹配 | 插件声明的 `engines.dsh` 与当前 dsh 不兼容 | 修正声明，或确认风险后按官方 `set_version_exemption` 流程处理 |
 | 装完页面没效果 | 装错 profile / 没硬刷新 / 不是客户端插件 | 确认启动 profile；`Ctrl+F5`；检查 `dsh.client.platform` |
-| **改了源码页面没变化** | **正常**：tarball 安装是拷贝 | 重新 `pnpm pack` + `add` + 刷新 |
-| **改了源码、刷新后页面跟着变** | **危险**：装的是目录/link | 改用 tarball 安装；必要时重启 Host 或换包名 |
+| **改了源码页面没变化** | **正常**：tarball 安装是拷贝 | 重新 `pnpm pack` + `remove_bundle` + `install_bundle` + 刷新 |
+| **改了源码、刷新后页面跟着变** | **危险**：装的是目录/link | 改用绝对 tarball 路径 `install_bundle`；必要时重启 Host 或换包名 |
 | `dsh: pnpm was not found...` | 本机没有 pnpm | 安装 pnpm 并加入 PATH |
-| 安装介质被移动/删除后 `dsh plugin install` 失败 | profile 引用 tarball 绝对路径 | 把 tgz 放回原路径，或从新路径重新 `add` |
+| 安装介质被移动/删除后重装失败 | profile 引用 tarball 绝对路径 | 把 tgz 放回原路径，或用新绝对路径 `install_bundle` |
 | 启动日志 `skipping profile bundle "<包名>": ...` | bundle 的 patch 缺失/格式错/版本不兼容 | `dsh --profile web --dump-config` 查；修复后重装 |
 
 ---
@@ -318,7 +312,7 @@ dsh plugin --profile web remove <包名>
 - **安装命令写在插件 `README.md` 的「安装」节**，跨插件铁律链接到仓库根 `INSTALL.md`。**不在插件目录里另建 INSTALL.md**——同一个主题两处维护必然漂移（wait-reminder 就发生过 README 与安装记录各写一遍）。
 - **HANDOFF.md 是会话收尾的硬性交付物**，不是可选项。开发会话会被压缩、会结束，交接档案是唯一持续存在的记忆。重建的 HANDOFF 必须如实标注「重建自××，原始评审未存档」。
 - `profile-backups/`（改 profile 前的备份）是会话产物，git 忽略，不随包发布、不进骨架必需项。
-- 改 profile 登记的唯一合法途径是 `dsh plugin --profile web add/remove`，禁止手工编辑 profile 的 `package.json` / `pnpm-lock.yaml`。
+- 改 profile 登记的唯一合法途径是官方 `plugin_manager` 工具（`install_bundle` / `remove_bundle` / `set_bundle`），禁止手工编辑 profile 的 `package.json` / `pnpm-lock.yaml`。
 
 ---
 
@@ -363,7 +357,7 @@ dsh-plugins/                       ← 插件单仓库（git）
 
 1. 在本仓库下新建目录，目录名 = 包名；
 2. 按第 9 节骨架建文件（`package.json` / `cordis.patch.yml` / `lib/` / `README.md`）；
-3. `pnpm check` → `pnpm pack` → `dsh plugin --profile web add` → 验证（第 5 节四条）；
+3. `pnpm check` → `pnpm pack` → `plugin_manager` `install_bundle`（绝对 tarball 路径）→ 验证（第 5 节四条）；
 4. 在仓库 `README.md` 的索引表加一行；
 5. 写 `HANDOFF.md`（会话收尾的硬性交付物），git 提交。
 
@@ -382,17 +376,17 @@ dsh-plugins/                       ← 插件单仓库（git）
 
 两种方式都**彻底消灭路径问题**——profile 记录的是本机自己的路径（或 git 定位信息），从来没有跨机器共享过路径。**每台机器可以各选一种，互不影响。**
 
-> 两种方式用的都是 `dsh plugin --profile web add`，**不是** DSH 官方的 `plugin_manager install_bundle`。官方入口传的是包**目录**（= 链接源码），适合本地热迭代；这里选 tarball / git 源是为了发布隔离与跨机器一致。取舍与官方原文见 [§15.2](#152-官方安装入口我们没在用)。
+> 两种方式都用**官方 `plugin_manager` 工具的 `install_bundle`**，`target` 传**绝对 tarball 路径**或 git 源（不传目录路径，目录路径 = 链接源码）。这样既走官方入口拿到 `application` / `warnings`，又满足 §0 的发布隔离。依据见 [§15.2](#152-官方安装入口本仓库使用传-tarball-绝对路径)。
 >
 > **升级已装插件时注意**：替换已安装包的**宿主 JS** 后**别猜，现测**——官方明文说"必须重启"，本机两次实测却都是未重启即生效（[§15.1](#151-重载与重启官方明文决定改完要不要重启)，11-11 与 11-24）。判据是探测只有新代码才有的行为；探不到才重启。只改客户端 bundle 则硬刷新即可。
 
 ### 11.1 为什么不能把 tgz / profile 复制到别的机器
 
-profile 的 `package.json` 里，依赖值要么形如 `file:<本机绝对路径>.tgz`，要么形如 `git+<url>#<sha>&path:/<目录>`。前者与机器绑定，且之后的 `dsh plugin install` 依赖那个 tgz **在原地存在**。
+profile 的 `package.json` 里，依赖值要么形如 `file:<本机绝对路径>.tgz`，要么形如 `git+<url>#<sha>&path:/<目录>`。前者与机器绑定，且之后重新 `install_bundle` 依赖那个 tgz **在原地存在**。
 
 | 做法 | 结果 |
 | --- | --- |
-| 把 A 的 `dist/*.tgz` 拷到 B，在 B 上用 B 自己的路径 `add` | **可以**（`add` 时的路径才被记录） |
+| 把 A 的 `dist/*.tgz` 拷到 B，在 B 上用 B 自己的绝对路径 `install_bundle` | **可以**（安装时的路径才被记录） |
 | 把 A 的 profile `package.json` / `pnpm-lock.yaml` 拷到 B | **不可行**：里面是 A 的路径 |
 | 把 A 的 `dist/` 整体搬进 B 的仓库位置 | 不必要：B 自己 pack 几秒就有 |
 
@@ -400,7 +394,7 @@ profile 的 `package.json` 里，依赖值要么形如 `file:<本机绝对路径
 
 | 维度 | 方式 A：本机打包（tarball） | 方式 B：git 源直接安装 |
 | --- | --- | --- |
-| 需要的命令 | `pnpm pack` + `dsh plugin add` | 只有 `dsh plugin add` |
+| 需要的命令 | `pnpm pack` + `plugin_manager` `install_bundle` | 只有 `plugin_manager` `install_bundle` |
 | `dist/` 目录 | **必需**：不可删、不可覆盖、不进 git | **完全不需要** |
 | 联网时机 | 只在 `git pull` | `git pull` **和**安装时 |
 | 需要 git 客户端 | `git pull` 需要 | 安装时也需要 |
@@ -452,18 +446,17 @@ cd ..
 
 打包是**可复现**的：同一机器连续两次 `pnpm pack` 字节完全一致（tar 内 mtime 被规范化为固定值，不是真实文件时间），tarball 内路径全是 `package/...` 相对路径，不含任何本机路径。pnpm / Node 版本不同时压缩结果可能不同（内容一致、字节可能不同）。
 
-**第 4 步：安装——用 `./` 相对路径，不要写绝对路径**
+**第 4 步：安装——用官方 `plugin_manager` 工具，传本机绝对 tarball 路径**
 
 ```powershell
-cd <插件目录>
-dsh plugin --profile web add ./dist/<包名>-<版本>.tgz
-cd ..
+# 先取得本机绝对路径，例如 <插件目录>/dist/<包名>-<版本>.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对 tarball 路径>
 ```
 
-**为什么 `./` 行、裸相对路径不行**：
+**为什么必须绝对路径**：
 
-- CLI 只把以 `.` 或 `..` 开头的路径按**调用时的当前目录**解析成绝对路径再交给 pnpm（`anchorPathSpec` 只匹配 `\.{1,2}`）。实测：失败信息里显示的是解析后的完整本机路径，证明锚定生效。
-- `dist/x.tgz` 这种**不带 `./`** 的写法不会被锚定，而 pnpm 是在 **profile 目录**里运行的，会解析到错误位置。
+- 官方 `parseInstallSpec` 明确拒绝相对路径（「a local path must be absolute」），不会按当前目录锚定。
+- 绝对路径只在本机使用，不写进仓库文档或脚本（各机器路径不同）。
 
 **第 5 步：验证** —— 见 11.5 末尾的通用清单。
 
@@ -488,14 +481,15 @@ git rev-parse HEAD        # 复制完整的 40 位 SHA
 **第 2 步：安装**
 
 ```powershell
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/<插件目录>"
+# plugin_manager: action=install_bundle,
+# target="git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/<插件目录>"
 ```
 
 两个插件的实际写法（把 `<完整 SHA>` 换成真实值）：
 
 ```powershell
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/dsh-ability-strip"
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/dsh-subagent-wait-reminder"
+# plugin_manager: action=install_bundle, target="git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/dsh-ability-strip"
+# plugin_manager: action=install_bundle, target="git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/dsh-subagent-wait-reminder"
 ```
 
 要点：
@@ -509,7 +503,7 @@ dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完
 
 | 已验证（临时目录实测） | 未验证 |
 | --- | --- |
-| pnpm `12.9.1` 能从 monorepo 子目录安装成功 | `dsh plugin add` 在**真实 profile** 上把它登记进 `dsh.profile.bundles` 的端到端效果 |
+| pnpm `12.9.1` 能从 monorepo 子目录安装成功 | `plugin_manager install_bundle` 在**真实 profile** 上把它登记进 `dsh.profile.bundles` 的端到端效果 |
 | 装出的是副本：链接指向 pnpm store 而非源码树，内容哈希与源码一致 | |
 | profile 同款 `nodeLinker: hoisted` 下 `LinkType` 为空，普通目录，与 tarball 形态一致 | |
 | 安装内容严格遵循 `files` 白名单，`cordis.patch.yml` 在内 | |
@@ -530,7 +524,7 @@ git pull
 cd <插件目录>
 pnpm check
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/<包名>-<新版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传新包绝对路径）
 cd ..
 ```
 
@@ -539,7 +533,7 @@ cd ..
 ```powershell
 git pull
 git rev-parse HEAD        # 取新的完整 SHA
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<新完整 SHA>&path:/<插件目录>"
+# plugin_manager: remove_bundle → install_bundle（target 传新 git spec）
 ```
 
 **两种方式通用的安装后验证**
@@ -568,8 +562,7 @@ $prof = Join-Path $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:U
 **方式 A**：装回旧版本 tgz。
 
 ```powershell
-cd <插件目录>
-dsh plugin --profile web add ./dist/<包名>-<旧版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传旧包绝对路径）
 ```
 
 ⚠️ 前提是**本机 `dist/` 里还留着那个版本**。`dist/` 不进 git，每台机器只保留本机打过的包；本机没有该版本时，退到旧提交再打包：
@@ -578,7 +571,7 @@ dsh plugin --profile web add ./dist/<包名>-<旧版本>.tgz
 git checkout <旧提交>
 cd <插件目录>
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/<包名>-<旧版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传旧包绝对路径）
 cd ..
 git checkout -            # 回到原分支
 ```
@@ -586,19 +579,19 @@ git checkout -            # 回到原分支
 **方式 B**：装回旧 commit，任何能联网的机器都能做。
 
 ```powershell
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<旧完整 SHA>&path:/<插件目录>"
+# plugin_manager: remove_bundle → install_bundle（target 传旧 git spec）
 ```
 
 **两种方式通用**：不要改源码当回滚用——源码与运行副本无任何链接。
 
 ### 11.7 仓库换位置 / 机器迁移
 
-**方式 A**：profile 记录的是旧绝对路径，仓库一移动那条记录就失效（`dsh plugin install` 会报找不到文件）。处理：
+**方式 A**：profile 记录的是旧绝对路径，仓库一移动那条记录就失效（重装会报找不到文件）。处理：
 
 ```powershell
 cd <新位置的插件目录>
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/<包名>-<版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传新包绝对路径）
 ```
 
 **方式 B**：**不受影响**。profile 记录的是 git URL + SHA，与本地 clone 位置无关——这是方式 B 在跨机器场景下的一个实际优势。
@@ -697,7 +690,7 @@ node scripts/verify-live.mjs <插件目录名> --session <正在看的会话 id>
 
 > **判别法**：不要靠日志或进程列表猜，**探测只有新代码才有的路由/行为**。官方 API（`plugin_manager`）会直接给出 `restart-required`，见 15.2。
 
-### 15.2 官方安装入口（我们没在用）
+### 15.2 官方安装入口（本仓库使用，传 tarball 绝对路径）
 
 `references/host-plugin.md`：
 
@@ -708,12 +701,23 @@ node scripts/verify-live.mjs <插件目录名> --session <正在看的会话 id>
 > use `plugin_manager` with `action: install_bundle` and **the absolute package directory** as `target` …
 > Do not write the profile's `package.json` or `cordis.patch.yml`, create packages under `$DSH_HOME`, or run pnpm in the profile directory: `install_bundle` performs those steps
 
-要点：
-- 官方入口是 **`plugin_manager install_bundle`，传包目录**，返回 `application` / `warnings` / `restart-required`，**用它判断是否生效**。
-- 目录安装 = **链接**（`host-plugin.md`：「Local directory installation links the checkout instead… `files` does not filter a linked directory」）。也就是说官方本地开发循环就是链接源码、改完即生效。
-- `set_plugin` / `set_bundle` 开关；`remove_bundle` 移除。`failed` 要诊断、`overridden` 表示被更高优先级层覆盖、`restart-required` 表示未生效。
+**插件管理一律用官方 `plugin_manager` 工具**，不要用 shell 复刻它的安装步骤（也不要手改 profile 的 `package.json` / `pnpm-lock.yaml` / `cordis.patch.yml`）：
 
-**我们为什么仍用 `dsh plugin --profile web add <tarball>`**：本仓库要求发布与源码物理隔离（§0），而官方目录安装是链接。用 tarball 能同时满足隔离与可回滚。代价：拿不到官方的 `restart-required` 信号，只能靠 15.1 的判别法自查。**如果你只是做本地快速迭代**，用官方 `install_bundle`（链接）更顺手——但要接受"改源码即改线上"。
+| 动作 | 官方工具调用 |
+| --- | --- |
+| 安装新包 / 安装指定版本 | `plugin_manager` `install_bundle`，`target` 传安装 spec |
+| 换版本（同一包已装） | 先 `remove_bundle`，再 `install_bundle`（已装包重复 `install_bundle` 会被 `already-installed` 拒绝） |
+| 卸载 | `remove_bundle` |
+| 启停 | `set_bundle` / `set_plugin` |
+| 查状态 | `list_bundles` / `list_plugins` |
+
+`target` 接受的安装 spec 由宿主 `@deepseek-ai/dsh-plugin-manager` 的 `parseInstallSpec` 解析，**支持这些形态**：
+
+- **绝对 tarball 路径**（`/abs/path/<包名>-<版本>.tgz` 或 `file:/abs/path/...tgz`）→ **tarball 拷贝安装**（非链接）；这是本仓库发布与升级使用的形态。
+- **绝对目录路径** → 链接源码（`files` 不生效、改源码即改线上）；仅用于本地热迭代，本仓库禁止用于发布（§0）。
+- git 源（完整 SHA + `path:`）、registry 包名 + 版本范围。
+
+**为什么本仓库传 tarball 绝对路径而不是目录**：既要满足 §0 的发布隔离与可回滚，又要走官方入口拿到 `application` / `warnings` / `restart-required` 信号。`install_bundle` 返回 `application: "applied"` 且 `warnings` 为空表示安装与 bundle 选择已生效；`failed` 要诊断、`overridden` 表示被更高优先级层覆盖、`restart-required` 表示未生效（但它不是唯一依据，见 §15.1）。命令行 `dsh plugin --profile web add/remove` 是早期 CLI 路径，本仓库不再作为安装/卸载入口，只在历史记录里出现。
 
 ### 15.3 客户端不得 require Harness Client 包（**已于 0.5.0 对齐**）
 
@@ -748,8 +752,8 @@ node scripts/verify-live.mjs <插件目录名> --session <正在看的会话 id>
 
 | 主题 | 官方做法 | 本仓库做法 | 为什么偏离 | 代价 |
 | --- | --- | --- | --- | --- |
-| 安装形态 | 目录安装（= 链接源码） | tarball 拷贝 / git 源 | 发布与源码物理隔离、可回滚 | 放弃"改完即生效"的官方开发循环 |
-| 安装入口 | `plugin_manager install_bundle` | `dsh plugin --profile web add` | 同上（官方入口是链接） | 拿不到官方 `restart-required` 信号 |
+| 安装形态 | 目录路径 = 链接源码；tarball / git 源 = 拷贝 | **tarball 绝对路径 / git 源**（`install_bundle` 的 `target`） | 发布与源码物理隔离、可回滚 | 放弃"改完即生效"的官方开发循环 |
+| 安装入口 | `plugin_manager install_bundle` | **已对齐**：`plugin_manager` 工具（`install_bundle` / `remove_bundle` / `set_bundle` / `list_bundles`） | 无偏离（不再用 `dsh plugin add` CLI） | — |
 | 客户端依赖 | 禁止 `require` Harness Client 包 | **已对齐**：自带控件 + 仅 `--dsw-alias-*` token（0.5.0） | 官方明文禁止 | 控件外观不随宿主升级演进 |
 | 刷新机制 | 等框架转发的事件 | 自建 SSE 通道 | `tools/change` 不在转发白名单 | 多用一条 HTTP 连接；属官方空白区 |
 

@@ -51,7 +51,7 @@
 ### profile 登记
 
 - 依赖指向哪个 tgz、`dsh.profile.bundles` 是否含本包：现查。
-- 改动这两个记录的唯一合法途径是 `dsh plugin --profile web add/remove`，**禁止手工编辑**。
+- 改动这两个记录的唯一合法途径是官方 `plugin_manager` 工具（`install_bundle` / `remove_bundle` / `set_bundle`），**禁止手工编辑**。
 
 ## 4. 工作机制速览（细节见 README）
 
@@ -122,14 +122,14 @@ dsh plugin --profile web add ./dist/dsh-ability-strip-0.4.0.tgz       # 站在�
 pnpm check
 pnpm pack --pack-destination dist
 node scripts/verify-pack.mjs dist\dsh-ability-strip-<新版本>.tgz
-dsh plugin --profile web add ./dist/dsh-ability-strip-<新版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传绝对 tarball 路径）
 # 2. 浏览器 Ctrl+F5；页面应出现  skill | N | MCP | N
 ```
 
 ### 回滚 / 卸载
 
-- 回滚：`dsh plugin --profile web add ./dist/dsh-ability-strip-<旧版本>.tgz` + `Ctrl+F5`（站在插件目录里）。
-- 卸载：`dsh plugin --profile web remove dsh-ability-strip`。
+- 回滚：`plugin_manager` `remove_bundle` + `install_bundle`（target 传本机旧包绝对路径）+ `Ctrl+F5`。
+- 卸载：`plugin_manager` `remove_bundle`。
 - 不要改源码当回滚用——源码与运行副本无任何链接。
 
 ### 升级 dsh 时必须复查的版本耦合点
@@ -177,7 +177,7 @@ DSH 随包的官方 skill `cordis-plugin-development` 的 `references/practices.
 
 ### 债 2：安装入口不是官方 `plugin_manager install_bundle`
 
-官方入口传包**目录**（= 链接源码）并返回 `application` / `restart-required`。本仓库用 `dsh plugin --profile web add <tarball>`（为了发布隔离），代价是拿不到官方的 `restart-required` 信号，只能靠"探测只有新代码才有的路由"自查。详见仓库根 `INSTALL.md` §15.2。
+官方入口 `plugin_manager install_bundle` 接受绝对 tarball 路径（拷贝，非链接），本仓库用它传 tarball 路径以保持发布隔离，并用 `application` / `warnings` / `restart-required` 判断结果（重启仍以行为探针为准）。详见仓库根 `INSTALL.md` §15.2。
 
 ## 8. 历史与决策记录
 

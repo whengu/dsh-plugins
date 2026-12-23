@@ -82,13 +82,13 @@ Web GUI 侧边栏 **Plugins（插件）** → 找到 `dsh-mcp-tool-groups` bundl
 cd dsh-mcp-tool-groups
 pnpm check
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/dsh-mcp-tool-groups-<版本>.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/dsh-mcp-tool-groups-<版本>.tgz
 ```
 
 安装后刷新/重新打开 Web GUI，在 Plugins 页该行进入配置页即可修改分组（首次打开显示内置的浏览器组和远程思源笔记组；保存由 DSH settings 服务写入 profile/home 的 Cordis patch）。卸载：
 
 ```powershell
-dsh plugin --profile web remove dsh-mcp-tool-groups
+# plugin_manager: action=remove_bundle, target=dsh-mcp-tool-groups
 ```
 
 卸载不会删除 DSH patch 中该行可能留下的配置覆盖；需要清理时使用 DSH 配置编辑流程或手动编辑 patch。旧版本遗留的独立文件 `$DSH_HOME/config/dsh-mcp-tool-groups/config.json` 不再被本版本读取，可手动删除。

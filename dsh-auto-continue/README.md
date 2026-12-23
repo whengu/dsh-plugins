@@ -161,7 +161,7 @@ steer 的消息天然挡住续写；但**排队在 `nextTurn` 的消息不挡**�
 ```powershell
 pnpm check
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/dsh-auto-continue-0.1.0.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/dsh-auto-continue-0.1.0.tgz
 ```
 
 本插件是**纯 Host 侧**：装完重启 Host 进程；若未生效，按 [`INSTALL.md` §15.1](../INSTALL.md) 的判别法探测「只有新代码才有的行为」，不要只凭重启与否推断。无浏览器半边，不需要硬刷新。
@@ -169,7 +169,7 @@ dsh plugin --profile web add ./dist/dsh-auto-continue-0.1.0.tgz
 回滚：
 
 ```powershell
-dsh plugin --profile web remove dsh-auto-continue
+# plugin_manager: action=remove_bundle, target=dsh-auto-continue
 ```
 
 ## 验证状态

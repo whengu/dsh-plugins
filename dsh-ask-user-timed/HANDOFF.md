@@ -46,7 +46,7 @@
 cd dsh-plugins/dsh-ask-user-timed
 npm test                                   # 离线检查 + 行为测试
 pnpm pack --pack-destination dist          # 递增版本号后打包，产物不可覆盖
-dsh plugin --profile web add ./dist/<包名>-<新版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传绝对 tarball 路径）
 ```
 
 改配置不必重新打包：在 profile 的 `cordis.patch.yml` 用 `- id: ask-user-timed` 覆盖 `config`（注意是整体替换，`message` 要一起写）。

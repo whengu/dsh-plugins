@@ -96,7 +96,7 @@
 ## 回滚
 
 ```bash
-dsh plugin --profile web remove dsh-turn-stats   # 宿主重启 + 硬刷新后回到宿主原药丸
+# plugin_manager: action=remove_bundle, target=dsh-turn-stats   # 宿主重启 + 硬刷新后回到宿主原药丸
 ```
 
 `dist/` 里的 tarball 不可改动，只追加新版本。

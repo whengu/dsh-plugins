@@ -164,7 +164,7 @@
 3. `pnpm test`（离线用例，任何机器可跑）；再跑 `pnpm test:plugin`（会自动从本机已安装的 dsh 取宿主包，**不需要 `node_modules`**，也不需要软链）；
 4. 递增 `package.json` 版本号；
 5. `pnpm pack --pack-destination dist`；
-6. `dsh plugin --profile web add ./dist/dsh-read-img-<版本>.tgz`；
+6. 官方 `plugin_manager` `install_bundle`（target 传绝对 tarball 路径）；
 7. 验证：`why` 有记录、`dump-config` 有 `- id: read-img`、调一次工具。
 
 ### 回滚

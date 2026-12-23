@@ -37,7 +37,7 @@ cd dsh-plugins/dsh-mcp-tool-groups
 pnpm check                 # 语法 + 包契约/patch/元数据契约
 npm test                   # 配置/schema/宿主/客户端注册测试
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/dsh-mcp-tool-groups-<版本>.tgz
+# plugin_manager: remove_bundle → install_bundle（target 传绝对 tarball 路径）
 ```
 
 配置由 DSH 管理：GUI Plugins 页进入配置页保存，或按 DSH 配置编辑流程修改 profile/home `cordis.patch.yml` 的 `mcp-tool-groups` 行 `config.groups`。

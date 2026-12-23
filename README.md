@@ -46,9 +46,9 @@ push 被拒（`rejected (fetch first)`）不是意外，是并发改同一仓库
 | [dsh-ask-user-timed](dsh-ask-user-timed/) | 纯 host 半边 | 0.1.2 | [README](dsh-ask-user-timed/README.md) · [HANDOFF](dsh-ask-user-timed/HANDOFF.md) |
 | [dsh-drift-watch](dsh-drift-watch/) | host + client 双半边 | 0.6.0 | [README](dsh-drift-watch/README.md) · [HANDOFF](dsh-drift-watch/HANDOFF.md) |
 | [browser-tab-lifecycle](browser-tab-lifecycle/) | 纯 host 半边 | 1.0.2 | [README](browser-tab-lifecycle/README.md) · [HANDOFF](browser-tab-lifecycle/HANDOFF.md) |
-| [dsh-mcp-tool-groups](dsh-mcp-tool-groups/) | host + client 双半边 | 0.3.4 | [README](dsh-mcp-tool-groups/README.md) · [HANDOFF](dsh-mcp-tool-groups/HANDOFF.md) |
+| [dsh-mcp-tool-groups](dsh-mcp-tool-groups/) | host + client 双半边 | 0.3.5 | [README](dsh-mcp-tool-groups/README.md) · [HANDOFF](dsh-mcp-tool-groups/HANDOFF.md) |
 
-> 索引只记**源码版本**（该目录 `package.json` 的 `version`），由 `node scripts/check-all.mjs` 逐行核对。**装没装、装到哪个 profile、装的是哪一版、生效没有，一律现查，不写进文档**：`dsh plugin --profile <profile> why <包名>`（启停看 profile 的 `dsh.profile.bundles`）、`node scripts/verify-live.mjs <插件目录名> ...`。这些读数随机器与时间变化，写进文档就会过期。路径用 `$DSH_HOME/...` 这类可移植表述，见 [INSTALL.md §16.7](INSTALL.md#167-文档不要写死本机路径)。
+> 索引只记**源码版本**（该目录 `package.json` 的 `version`），由 `node scripts/check-all.mjs` 逐行核对。**装没装、装的是哪版、生效没有，一律用官方 `plugin_manager` 工具现查（`list_bundles` / `list_plugins`），不写进文档**。这些读数随机器与时间变化，写进文档就会过期。路径用 `$DSH_HOME/...` 这类可移植表述，见 [INSTALL.md §16.7](INSTALL.md#167-文档不要写死本机路径)。
 
 ## 快速开始（给第一次接触本仓库的人）
 
@@ -57,18 +57,18 @@ git clone https://github.com/whengu/dsh-plugins.git
 cd dsh-plugins
 ```
 
-然后每个插件选**一种**方式安装（两种等效，可各机器混用）：
+然后每个插件选**一种**方式安装（两种等效，可各机器混用）。**安装/升级/卸载一律用官方 `plugin_manager` 工具**：`install_bundle`（`target` 传绝对 tarball 路径或 git 源，不传目录）、`remove_bundle`、`set_bundle`、`list_bundles`；同一包换版本先 `remove_bundle` 再 `install_bundle`。详见 [INSTALL.md §15.2](INSTALL.md#152-官方安装入口本仓库使用传-tarball-绝对路径)。
 
 ```powershell
 # 方式 A：本机打包后安装（会产生 dist/，tarball 不可覆盖不可删）
 cd <插件目录>
 pnpm check
 pnpm pack --pack-destination dist
-dsh plugin --profile web add ./dist/<包名>-<版本>.tgz
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/<包名>-<版本>.tgz
 cd ..
 
 # 方式 B：git 源直接安装（免打包、不产生 dist/，需联网；SHA 用完整 40 位）
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/<插件目录>"
+# plugin_manager: action=install_bundle, target="git+https://github.com/whengu/dsh-plugins.git#<完整 SHA>&path:/<插件目录>"
 ```
 
 > 仓库 clone 到哪都行，各机器不必一致。两种方式的完整对比、升级、回滚与禁忌见 [INSTALL.md §11](INSTALL.md#11-跨机器使用多台机器)。
@@ -89,7 +89,7 @@ node scripts/verify-live.mjs <插件目录名> --session <正在看的会话 id>
 
 它打印源码版本、profile 实装版本、该会话投影行的 `ver`/`seq`/`val` 字段，退出码 `0` 已证明一致 / `1` 实测不符 / `2` 无从证明（并说明缺什么）。**它只读磁盘、零 spawn**，受限沙箱里照跑；浏览器半边与"有没有重启 Host"它明说自已证不了。为什么需要它：2026-11-24 我曾照文档断言"替换已装包必须重启"，实测是未重启即生效——判据当时全在磁盘上，只是没人跑。
 
-**开发时改源码，绝不影响已经安装的线上版本**——tarball 安装是解包拷贝，源码与运行副本物理隔离。要让线上更新，必须显式走一遍「递增版本号 → `pnpm pack` → `dsh plugin --profile web add`」。完整铁律与原因见 [INSTALL.md](INSTALL.md) 第 0–2 节。
+**开发时改源码，绝不影响已经安装的线上版本**——tarball 安装是解包拷贝，源码与运行副本物理隔离。要让线上更新，必须显式走一遍「递增版本号 → `pnpm pack` → `plugin_manager` `remove_bundle` + `install_bundle`（绝对 tarball 路径）」。完整铁律与原因见 [INSTALL.md](INSTALL.md) 第 0–2 节。
 
 ## 仓库结构
 

@@ -153,16 +153,16 @@ Loader 行带 `entryId`、`moduleName`、`meta`、`enabled`、`fiberPhase`，失
 pnpm check                                   # 四项检查，必须全部 RESULT: PASS
 pnpm pack --pack-destination dist
 node scripts/verify-pack.mjs dist\dsh-ability-strip-<版本>.tgz
-dsh plugin --profile web add ./dist/dsh-ability-strip-<版本>.tgz   # 用 ./ 相对路径
+# plugin_manager: action=install_bundle, target=<本机绝对路径>/dist/dsh-ability-strip-<版本>.tgz
 # 有浏览器半边，刷新页面一次即可
 
 # 方式 B：git 源直接安装（免打包、不产生 dist/，任何目录执行，需联网）
-dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完整 40 位 SHA>&path:/dsh-ability-strip"
+# plugin_manager: action=install_bundle, target="git+https://github.com/whengu/dsh-plugins.git#<完整 40 位 SHA>&path:/dsh-ability-strip"
 ```
 
 两种方式等效，可各机器混用；对比与取舍见仓库根 [INSTALL.md §11.2](../INSTALL.md#112-两种方式怎么选)，方式 B 的验证状态见 [§11.4](../INSTALL.md#114-方式-bgit-源直接安装)。
 
-每次发版**递增版本号**；方式 A 的 `dist/` 留在原地（profile 记录 tarball 的本机绝对路径，之后 `dsh plugin install` 还要用）。卸载：`dsh plugin --profile web remove dsh-ability-strip`。
+每次发版**递增版本号**；同一包换版本走 `plugin_manager` 的 `remove_bundle` + `install_bundle`（已装包直接 `install_bundle` 会被 `already-installed` 拒绝）。方式 A 的 `dist/` 留在原地（profile 记录 tarball 的本机绝对路径，之后重装还要用）。卸载：`plugin_manager` `remove_bundle`。
 
 **换机器**：每台机器用上面任一方式装各自的一份。完整流程见仓库根 [INSTALL.md §11 跨机器使用](../INSTALL.md#11-跨机器使用多台机器)。
 
@@ -179,8 +179,7 @@ dsh plugin --profile web add "git+https://github.com/whengu/dsh-plugins.git#<完
 ### 回滚
 
 ```powershell
-# 站在本插件目录里，装回本机 dist/ 中的旧版本
-dsh plugin --profile web add ./dist/dsh-ability-strip-<旧版本>.tgz   # + 刷新页面
+# 用 plugin_manager: remove_bundle → install_bundle（target 传本机旧包绝对路径）+ 刷新页面
 ```
 
 不要改源码当回滚用——源码与运行副本无任何链接。
