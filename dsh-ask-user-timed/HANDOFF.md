@@ -1,7 +1,7 @@
 # HANDOFF — dsh-ask-user-timed
 
 状态：源码版本以 `package.json` 为准；装没装、装的是哪版、生效没有一律现查：`dsh plugin --profile web why dsh-ask-user-timed`（安装形态必须是 tarball 拷贝、`fiberPhase: active`）。运行时行为见下。
-日期：2026-12-06（0.1.2 修订 2026-12-12）
+日期：2026-12-06（0.1.3 修订 2026-12-24）
 
 ## 现在是什么状态
 
@@ -14,9 +14,9 @@
 
 | 文件 | 哈希 |
 |---|---|
-| `dist/dsh-ask-user-timed-0.1.2.tgz` | `098C2C2F5C597F3C11F575D2E8823DB203221F2AF38DEFF56804E5A8E246FEFD` |
-| `lib/index.js` | `9FC3A629576626A4EC90D60D0FBECCBB325CAA93105940A5422DB4BDFF250209` |
-| `cordis.patch.yml` | `C5E83E5A68A39EB3B9433F51627B2AE1F07F49D93AFED629F588E923F4727561` |
+| `dist/dsh-ask-user-timed-0.1.3.tgz` | `85896F63D5C6DD9A3E53C58DB936B47F694A786608A29B9E98DD6C732698F9C9` |
+| `lib/index.js` | `42418802496BED6CEDBBC3D281390DBC7E82D0BB9E6C2F59C779E55AEACCB440` |
+| `cordis.patch.yml` | `03D41C42F2F132F1314CC7EE9DE7263B8F3CD3EFF25B93BCC21CD05C935EE7C5` |
 
 ## 决策记录
 
@@ -30,10 +30,12 @@
 ## 修订记录
 
 - **0.1.2（2026-12-12，质量审查跟进）**：超时后的 catch 收窄——只有期限自己的中止（错误对象本身、`AbortError` 名、或 `cause` 链命中）才换成超时话术，期限后冒出的其他失败原样上抛；信号替换与定时器创建移入 try，`exec` 异常时在门外拒绝且不泄漏定时器；上游取消时顺带清掉期限定时器不再等 finally。单测 12/12；未做真实提问探针（会向用户弹卡），靠单测覆盖。
+- **0.1.3（2026-12-24，提示词修订）**：默认超时话术改为以 `[系统提示]` 开头，明确说明用户没有在超时时间内回答、问题已作废且没有收到用户答复，并声明这不是用户的发言、不代表用户的批评、否定或不满，请不要因此道歉；后续工程判断指引保留。单测 12/12；已用官方 `plugin_manager` 更换 tarball 安装，`application: applied`、`warnings: []`；未做真实提问探针。
 
 ## 验收清单（全部实测）
 
 - [x] 300 秒到期自动返回指定话术，turn 未挂死
+- [x] 超时话术明确标注为系统提示并说明用户未在超时时间内回答
 - [x] 插件在 Loader 中 `enabled: true`、`fiberPhase: active`
 - [x] 安装副本为 tarball 拷贝（`LinkType` 空），非链接源码
 - [x] profile 的 `dependencies` 与 `dsh.profile.bundles` 均已登记
