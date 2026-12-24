@@ -43,7 +43,7 @@ push 被拒（`rejected (fetch first)`）不是意外，是并发改同一仓库
 | [dsh-read-img](dsh-read-img/) | host + client 双半边 | 0.1.15 | [README](dsh-read-img/README.md) · [HANDOFF](dsh-read-img/HANDOFF.md) |
 | [dsh-turn-stats](dsh-turn-stats/) | host + client 双半边 | 0.4.3 | [README](dsh-turn-stats/README.md) · [HANDOFF](dsh-turn-stats/HANDOFF.md) |
 | [dsh-auto-continue](dsh-auto-continue/) | 纯 host 半边 | 0.1.0 | [README](dsh-auto-continue/README.md) · [HANDOFF](dsh-auto-continue/HANDOFF.md) |
-| [dsh-ask-user-timed](dsh-ask-user-timed/) | 纯 host 半边 | 0.1.3 | [README](dsh-ask-user-timed/README.md) · [HANDOFF](dsh-ask-user-timed/HANDOFF.md) |
+| [dsh-ask-user-timed](dsh-ask-user-timed/) | 纯 host 半边 | 0.1.5 | [README](dsh-ask-user-timed/README.md) · [HANDOFF](dsh-ask-user-timed/HANDOFF.md) |
 | [dsh-drift-watch](dsh-drift-watch/) | host + client 双半边 | 0.6.0 | [README](dsh-drift-watch/README.md) · [HANDOFF](dsh-drift-watch/HANDOFF.md) |
 | [browser-tab-lifecycle](browser-tab-lifecycle/) | 纯 host 半边 | 1.0.4 | [README](browser-tab-lifecycle/README.md) · [HANDOFF](browser-tab-lifecycle/HANDOFF.md) |
 | [dsh-mcp-tool-groups](dsh-mcp-tool-groups/) | host + client 双半边 | 0.3.5 | [README](dsh-mcp-tool-groups/README.md) · [HANDOFF](dsh-mcp-tool-groups/HANDOFF.md) |

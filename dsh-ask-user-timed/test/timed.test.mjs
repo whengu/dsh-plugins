@@ -68,13 +68,11 @@ test('expires into a withdrawn-question result', async () => {
   assert.equal(result.error.info.code, 'ASK_TIMEOUT')
   assert.equal(
     result.content[0].text,
-    '[系统提示] ask_user_question 已超时：用户没有在超时时间内回答这个问题，'
-    + '这次提问已作废，没有收到用户答复。'
-    + '这条提示由系统自动生成，不是用户的发言，也不代表用户对你的批评、否定或不满；'
-    + '请不要因此道歉，也不要把这条提示当成用户的回答。'
-    + '请重新审视这个问题：从工程角度看，它应该如何解决？这个问题应该问吗？'
-    + '在不涉及需求变更和业务取舍的情况下，它是否有唯一的最佳答案？'
-    + '如果是，你应该执行最佳做法继续推进，而不是进行走过场式的提问。',
+    '[System notice] ask_user_question 已超时：用户没有在超时时间内回答该问题，'
+    + '这次提问已作废。'
+    + '请重新审视：从工程角度看，这件事应该如何解决？是否必须由用户决策？'
+    + '如果它不涉及需求变更和业务取舍，且有唯一的最佳答案，'
+    + '就直接采用最佳做法继续推进，不要再做走过场式的提问。',
   )
   assert.equal(result.error.message, result.content[0].text)
   assert.ok(Date.now() - startedAt >= 900, 'must wait out the deadline')
@@ -119,7 +117,7 @@ test('a caller cancellation after the deadline does not change the outcome', asy
   upstream.abort()
 
   assert.equal(result.isError, true)
-  assert.match(result.content[0].text, /用户没有在超时时间内回答这个问题/)
+  assert.match(result.content[0].text, /用户没有在超时时间内回答/)
 })
 
 test('a non-abort failure after the deadline propagates as itself, not as a timeout', async () => {
