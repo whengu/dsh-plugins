@@ -62,7 +62,7 @@ node --check index.js
 npm test
 ```
 
-测试使用 `node:test`、mock context 和 mock `child_process.execFile`，临时目录位于工作区 `tmp/` 并在结束时清理。覆盖原子替换与并发读取、权限、周期参数、timer 子注入、disposed 触发、防重入、失败脱敏、在途写入/进程 drain、disposer 和配置校验。
+测试使用 `node:test`、mock context 和 mock `child_process.execFile`，临时目录是本插件目录下的 `.tmp/`（不写系统临时目录，且被仓库 `.gitignore` 忽略），用例结束时清理。覆盖原子替换与并发读取、权限、周期参数、timer 子注入、disposed 触发、防重入、失败脱敏、在途写入/进程 drain、disposer 和配置校验。
 
 ## 设计取舍
 

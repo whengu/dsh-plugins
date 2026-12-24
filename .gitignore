@@ -9,3 +9,7 @@ pnpm-lock.yaml
 # Fixtures built by scripts/verify-live.mjs --self-test (removed on exit; ignored in case
 # a crash leaves one behind, and so a leftover can never be mistaken for a plugin).
 .verify-live-selftest/
+# Scratch fixture directories plugin tests build inside the repo (never the system temp
+# dir). Each test removes its own directory on teardown; ignored so a leftover can never
+# be committed — a path outside this repo would be outside .gitignore's reach entirely.
+.tmp/

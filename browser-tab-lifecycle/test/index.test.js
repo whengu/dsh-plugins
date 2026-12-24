@@ -9,15 +9,18 @@ import { fileURLToPath } from 'node:url'
 import { apply, inject, validateConfig } from '../index.js'
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const workspaceTmp = path.resolve(pluginRoot, '../../tmp')
+// 夹具落在插件目录内而不是 os.tmpdir()：全局规则不允许写系统临时目录，而仓库外的
+// 工作区目录不受本仓库 .gitignore 保护，残留既看不见也清不掉。dot 目录已被忽略，
+// 与 scripts/verify-live.mjs 把自测夹具建在仓库内的做法一致。
+const fixtureTmp = path.join(pluginRoot, '.tmp')
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve))
 
 async function makeTempDir(t) {
-  await mkdir(workspaceTmp, { recursive: true })
-  const directory = await mkdtemp(path.join(workspaceTmp, 'browser-tab-lifecycle-'))
-  assert.equal(path.dirname(path.resolve(directory)), workspaceTmp)
+  await mkdir(fixtureTmp, { recursive: true })
+  const directory = await mkdtemp(path.join(fixtureTmp, 'browser-tab-lifecycle-'))
+  assert.equal(path.dirname(path.resolve(directory)), fixtureTmp)
   t.after(async () => {
-    assert.equal(path.dirname(path.resolve(directory)), workspaceTmp)
+    assert.equal(path.dirname(path.resolve(directory)), fixtureTmp)
     await rm(directory, { recursive: true, force: true })
   })
   return directory
