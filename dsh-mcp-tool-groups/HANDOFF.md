@@ -22,7 +22,7 @@
 10. **配置热更新**：Host 监听 `loader/volatile-update`，读取新的 `config.groups`（volatile ref `.get()`），再次校验 loader 与当前工具冲突后同步换 generation（撤旧 loader/restriction、注册新 loader、重挂 live agent）；成功保存重置 live agent 已加载状态。正常保存的 loader 冲突已在 Host 写盘前被 schema 校验拒绝；只有校验与切换之间的极端并发冲突会记录警告并保持旧运行时。`lib/runtime.js` 的 `load`/`ensureAgent` 在 disposed 时明确拒绝旧 loader 调用（“配置已更新，请重新调用当前 loader”）。
 11. **默认两组**：`browser`（`load_browser_tools`，`mcp__local__chrome_*`）与 `note`（`load_note_tools`，`mcp__local__siyuan_*`，描述明确为远程思源笔记（SiYuan）、不用于本地笔记/本地文件；模型-facing 描述不写工具前缀等实现细节），定义在 `lib/config.js` 的 `defaultConfig()`，由 `lib/schema.js` 的 Config 默认值使用；locale 元数据同步说明。注意：`mcp__note__*` 是早期错误假设（实际思源工具经 `local` MCP 服务以 `mcp__local__siyuan_*` 暴露），已纠正并同步测试/文档；当前 profile 配置由用户自行修改（pattern 已指向 siyuan，描述为旧文案），插件源码默认描述已去除多余前缀说明。
 12. **包元数据与页面策略**：`@deepseek-ai/schemastery` 作为 optional peer；`dsh.client.platform=web` 与 `dsh.client.inject`（locale、plugin-manager）；`cordis.patch.yml` 单行无 config；`files` 包含 `lib/*`（index/config/schema/runtime/client）、locale、icon、README；删除 store/api。`apply` 内可选注入 `settings` 并注册 `configure({ auto: false }, ctx.fiber)`，因为自带行配置页，关闭 schema 自动生成页面。
-13. **loader 结果携带当前工具名**：工具声明由 DSH 在下一步按 `tools.getAll(agent)` 注入，但并非所有模型路由都会收到 in-conversation 的 `tool-addition` 提示（手工声明的 pi-ai 路由如 `magpie` 这类只重发完整工具列表，不发送 developer 消息）。因此 loader 结果同时列出当前可用工具名（只列名字、不重复描述/schema）并明确「已加入工具列表，可直接调用，无需再确认」，避免模型在看不到具体名单时靠猜或额外调用 inspect。此前去掉名单的一版曾导致这种困惑，现已恢复最小文本确认。
+13. **loader 结果成对返回当前工具名与描述摘要**：DSH 按步捕获工具定义并按路由投影（`toolUpdate === undefined`，如当前 `magpie` 的 openai-completions 路由，发送完整当前 `tools` 并移除 developer 更新；`in-history` / `addition-only` 按 `ToolHistory` 投影）。插件在 loader 成功结果中按 `- <name>: <summary>` 列出当前可见工具（摘要算法除空描述占位（有意差异）外与 DSH MCP on-demand 摘要一致：trim 后首行、折叠空白、UTF-16 160 code units 截断；空描述用 `（无描述）`），保证名称与描述成对出现；不增加未加载工具的常驻目录，不重复参数 schema，读取失败与当前无工具分开说明。已知边界：历史消息和旧 request/header 引用不重写；`in-history` 路由的 series 基线可能保留未加载工具的顶层声明，不对该路由作绝对隐藏保证；loader 不可用时该组保持可见（A12 降级）。
 
 ## 资产与核对方式
 
@@ -44,7 +44,7 @@ pnpm pack --pack-destination dist
 
 ## 下一步（需用户授权/决策）
 
-- 独立评审（reviewer3）已完成并复核通过，发现已处理（见下）；0.3.2 已重装并完成自动页面策略（`autoGenerate:false`）与冲突保存拒绝的真机冒烟检查。
+- 设计与实现的独立评审记录见下；当前源码版本、安装与激活状态以 `package.json` 和官方 `plugin_manager` 现查为准，发布流程见 [INSTALL.md](../INSTALL.md)。
 - 按需要提交代码（用户明确授权后才做）。
 - 旧独立配置文件与旧 `dist/*.tgz` 的清理需要用户明确授权。
 

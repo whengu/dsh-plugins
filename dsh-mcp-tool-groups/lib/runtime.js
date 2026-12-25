@@ -17,6 +17,35 @@ import {
 } from './config.js'
 
 const PREFIX = 'dsh-mcp-tool-groups'
+/** Maximum length (UTF-16 code units) of a description summary in a loader result. */
+const SUMMARY_LIMIT = 160
+/** Shown when a tool definition carries no description. */
+const NO_DESCRIPTION = '（无描述）'
+
+/**
+ * Summarize one tool description the same way DSH's MCP on-demand catalog
+ * does: trim the whole description, take its first line, collapse whitespace,
+ * and cap at SUMMARY_LIMIT UTF-16 code units without splitting a surrogate
+ * pair. An empty description is an intentional placeholder in this plugin so
+ * every listed tool still pairs a name with a description field.
+ * @param {unknown} description
+ * @returns {string}
+ */
+function summarizeDescription(description) {
+  const text = typeof description === 'string' ? description : ''
+  const [first = ''] = text.trim().split('\n', 1)
+  const line = first.replace(/\s+/g, ' ').trim()
+  if (line.length === 0) return NO_DESCRIPTION
+  if (line.length <= SUMMARY_LIMIT) return line
+  let cut = line.slice(0, SUMMARY_LIMIT - 3)
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
+  return `${cut}...`
+}
+
+/** @param {readonly { name: string, description?: unknown }[]} tools @returns {string} */
+function formatToolLines(tools) {
+  return tools.map((tool) => `- ${tool.name}: ${summarizeDescription(tool.description)}`).join('\n')
+}
 
 /** @param {any} ctx @param {string} message */
 export function warn(ctx, message) {
@@ -200,11 +229,22 @@ export function createGroupManager(ctx, groups) {
     return state
   }
 
-  /** Names of this group's tools visible to the given Agent right now. */
+  /**
+   * Visible tools of this group for the given Agent right now. A registry
+   * read failure is reported separately from a successful empty result.
+   * @param {any} group
+   * @param {any} agent
+   * @returns {{ tools: any[], failed: boolean }}
+   */
   function currentGroupTools(group, agent) {
-    return agentToolNames(ctx, agent)
-      .filter((toolName) => groupMatches(group, toolName))
-      .sort()
+    try {
+      const tools = ctx.tools.getAll(agent)
+        .filter((tool) => groupMatches(group, tool.name))
+        .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+      return { tools, failed: false }
+    } catch {
+      return { tools: [], failed: true }
+    }
   }
 
   /**
@@ -228,11 +268,14 @@ export function createGroupManager(ctx, groups) {
     }
 
     if (state.loaded.has(group.name)) {
-      const tools = currentGroupTools(group, agent)
+      const { tools, failed } = currentGroupTools(group, agent)
+      if (failed) {
+        return `「${group.name}」组已经加载，但暂时无法读取当前工具列表，无法确认组内可用工具；工具就绪后会自动加入你的工具列表，无需再次调用。`
+      }
       if (tools.length === 0) {
         return `「${group.name}」组已经加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。`
       }
-      return `「${group.name}」组已经加载，无需再次调用。当前可用工具（${tools.length} 个）：${tools.join(', ')}。`
+      return `「${group.name}」组已经加载，无需再次调用。当前可用工具（${tools.length} 个）：\n${formatToolLines(tools)}`
     }
 
     state.loaded.add(group.name)
@@ -250,11 +293,14 @@ export function createGroupManager(ctx, groups) {
       throw new Error(`${group.loader}: 无法切换到该组的工具列表：${error instanceof Error ? error.message : String(error)}`)
     }
 
-    const tools = currentGroupTools(group, agent)
+    const { tools, failed } = currentGroupTools(group, agent)
+    if (failed) {
+      return `已加载「${group.name}」组，但暂时无法读取当前工具列表，无法确认组内可用工具；工具就绪后会自动加入你的工具列表，无需再次调用。`
+    }
     if (tools.length === 0) {
       return `「${group.name}」组已标记为加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。`
     }
-    return `已加载「${group.name}」组（${tools.length} 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：${tools.join(', ')}。`
+    return `已加载「${group.name}」组（${tools.length} 个工具）。这些工具已加入你的工具列表，可直接调用：\n${formatToolLines(tools)}`
   }
 
   /**

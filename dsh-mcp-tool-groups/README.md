@@ -64,7 +64,7 @@ Web GUI 侧边栏 **Plugins（插件）** → 找到 `dsh-mcp-tool-groups` bundl
 
 - 每个组注册一个全局 loader 工具（`ctx.tools.register`），loader 永远不被本插件隐藏。
 - 每个 live agent 通过公开的 `agent.ctx.tools.restrict({ deny })` 挂一条**该 agent 专属**的可见性限制，`deny` 是未加载组的当前工具名。restriction 是 agent 作用域的，所以加载 A 组只影响调用 loader 的那个 agent；其他会话、子代理、fork 各自维护自己的状态。工具名从该 agent 的可见视图（`ctx.tools.getAll(agent)`）读取，因此挂在 Agent preset 作用域里的 MCP 工具（继承层）同样会被通配组识别并隐藏。
-- loader 调用成功后，把该组记入调用者 agent 的已加载集合，重算这条 restriction。DSH 的模型步骤在 `ToolStep.capture` 时抓取 `tools.getAll(agent)`，因此新工具列表在**下一步**生效，已发送的对话历史不被改写。loader 的结果会列出当前可用的工具名（只列名字、不带描述或 schema）并提示可直接调用、无需再确认；重复调用返回当前可用名单，没有可用工具时说明暂无。
+- loader 调用成功后，把该组记入调用者 agent 的已加载集合，重算这条 restriction。DSH 的模型步骤在 `ToolStep.capture` 时抓取 `tools.getAll(agent)`，加载后的完整工具定义随路由能力在后续模型步骤的顶层 `tools` 或工具更新消息中送达。loader 的结果按 `- <name>: <summary>` 列出当前该组可见工具的名称与描述摘要（摘要取 trim 后首行、折叠空白、按 UTF-16 code unit 截到 160，空描述输出 `（无描述）`），保证名称与描述成对出现；重复调用返回当前名单，没有可用工具时说明暂无。参数 schema 不重复写入结果，由 DSH 的路由投影提供。
 - 监听 `tools/change`：MCP 重连、工具列表刷新或新工具注册时，重新计算每个 agent 的 `deny` 集合。未加载组的新工具自动隐藏；已加载组按当前实际存在的工具保持可见。
 - 隐藏某组前，确认该 agent 解析到的 loader 确实是本插件注册的定义；如果 loader 被 preset 里的同名工具遮蔽或被别的 restriction 隐藏，该组保持可见并记警告，避免出现「工具被隐藏却没有可用 loader」。
 - 监听 `loader/volatile-update`：GUI 保存后 Loader 提交新的 `config.groups` 引用，插件读取新分组并再次校验 loader 与现有工具的冲突，再同步撤换运行时 generation（旧 loader/restriction 释放、新 loader 注册、所有 live agent 重新挂载为默认隐藏）。正常保存的冲突已由 Host 写盘前的注册表校验拒绝；只有校验与切换之间的极端并发冲突会记录警告并保持旧运行时。
@@ -122,6 +122,9 @@ npm test
 ## 已知限制
 
 - **加载状态不持久化**：Host 重启或会话恢复后重新隐藏，模型需重新调用 loader；GUI 保存也会重置所有 live agent 的已加载组为默认隐藏。
+- **历史残留与路由边界**：loader 结果是持久 tool result；配置保存重置、fork 继承历史、Host 重启/会话恢复后，旧结果文本及旧 request/header 引用仍在历史中（A10/A12 不改写历史）。当前工具声明/系统提示词/工具目录的严格隐藏保证适用于 `toolUpdate === undefined` 与 `addition-only` 路由；`in-history` 路由在加载期间的新 series 基线包含已加载工具时，DSH 投影仍可能保留未加载工具的顶层声明，插件不保证该路由绝对隐藏。
+- **loader 结果可能被截断**：DSH 的 spill/工具结果保留策略可能裁剪大组名单；loader 列表是尽力而为，完整工具定义由 DSH 路由投影提供。
+- **工具列表读取失败**：`ctx.tools.getAll(agent)` 抛错时 loader 返回“暂时无法读取当前工具列表，无法确认组内可用工具”说明，不把它误报成“当前没有工具”。
 - **不能取消加载 / 再次隐藏**：首期不做；要重新隐藏只能新开会话或重载插件/保存配置。
 - **不覆盖其他 restriction**：`ctx.tools.restrict` 的限制是取交集。如果 preset 或其他插件另外隐藏了某工具，本插件的 loader 不会也不能解除那条限制。
 - **agent 自身作用域注册的工具无法隐藏**：DSH 的 `restrict` 只作用于继承来的工具，`agent.ctx.tools.register()` 直接注册到该 agent 自身层的工具不受 restriction 影响。典型 MCP 服务器注册在全局层或 preset 层（继承层），可以正常隐藏。

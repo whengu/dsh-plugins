@@ -15,10 +15,10 @@ const { parseConfig } = await import('../lib/config.js')
 const { createGroupManager } = await import('../lib/runtime.js')
 
 /** Minimal valid tool definition for a fake MCP tool. */
-function makeTool(name) {
+function makeTool(name, description = `fake tool ${name}`) {
   return {
     name,
-    description: `fake tool ${name}`,
+    description,
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
     async execute() {
@@ -90,8 +90,8 @@ async function setupApp({ tools = [], config } = {}) {
   })
 
   const disposers = []
-  const registerTool = (name) => {
-    const dispose = hostCtx.tools.register(makeTool(name))
+  const registerTool = (name, description) => {
+    const dispose = hostCtx.tools.register(makeTool(name, description))
     disposers.push(dispose)
     return dispose
   }
@@ -166,7 +166,9 @@ test('default config provides browser and remote SiYuan note groups', async () =
 
     assert.equal(
       await invokeLoader(app.loaderFor('load_browser_tools', agent), agent),
-      '已加载「browser」组（2 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__local__chrome_click, mcp__local__chrome_navigate。',
+      '已加载「browser」组（2 个工具）。这些工具已加入你的工具列表，可直接调用：\n'
+        + '- mcp__local__chrome_click: fake tool mcp__local__chrome_click\n'
+        + '- mcp__local__chrome_navigate: fake tool mcp__local__chrome_navigate',
     )
     assert.deepEqual(app.namesFor(agent), [
       ...initial,
@@ -177,7 +179,8 @@ test('default config provides browser and remote SiYuan note groups', async () =
 
     assert.equal(
       await invokeLoader(app.loaderFor('load_note_tools', agent), agent),
-      '已加载「note」组（1 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__local__siyuan_search。',
+      '已加载「note」组（1 个工具）。这些工具已加入你的工具列表，可直接调用：\n'
+        + '- mcp__local__siyuan_search: fake tool mcp__local__siyuan_search',
     )
     assert.deepEqual(app.namesFor(agent), [
       ...initial,
@@ -185,6 +188,46 @@ test('default config provides browser and remote SiYuan note groups', async () =
       'mcp__local__chrome_navigate',
       'mcp__local__siyuan_search',
     ].sort())
+  } finally {
+    await app.dispose()
+  }
+})
+
+test('loader lists tool descriptions with the documented UTF-16 summary boundaries', async () => {
+  const app = await setupApp({
+    config: {
+      groups: [
+        {
+          name: 'desc',
+          loader: 'load_desc_tools',
+          description: '加载描述测试工具',
+          patterns: ['mcp__desc__*'],
+        },
+      ],
+    },
+  })
+  try {
+    app.registerTool('mcp__desc__blank', '\n\n  First   line\nsecond line')
+    app.registerTool('mcp__desc__whitespace', '  Multi\tword   summary \nmore')
+    app.registerTool('mcp__desc__exact', 'x'.repeat(160))
+    app.registerTool('mcp__desc__long', 'a'.repeat(161))
+    app.registerTool('mcp__desc__split', `${'z'.repeat(156)}😀more`)
+    app.registerTool('mcp__desc__empty', ' \n ')
+    await app.applyPlugin()
+    const agent = app.createAgent('a')
+    const reply = await invokeLoader(app.loaderFor('load_desc_tools', agent), agent)
+    assert.equal(
+      reply,
+      [
+        '已加载「desc」组（6 个工具）。这些工具已加入你的工具列表，可直接调用：',
+        '- mcp__desc__blank: First line',
+        '- mcp__desc__empty: （无描述）',
+        '- mcp__desc__exact: ' + 'x'.repeat(160),
+        '- mcp__desc__long: ' + 'a'.repeat(157) + '...',
+        '- mcp__desc__split: ' + 'z'.repeat(156) + '...',
+        '- mcp__desc__whitespace: Multi word summary',
+      ].join('\n'),
+    )
   } finally {
     await app.dispose()
   }
@@ -214,7 +257,9 @@ test('A1/A2/A6/A4: only the caller sees a loaded group, loaders and others stay 
     const reply = await invokeLoader(browserLoader, agentA)
     assert.equal(
       reply,
-      '已加载「browser」组（2 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__local__chrome_click, mcp__local__chrome_navigate。',
+      '已加载「browser」组（2 个工具）。这些工具已加入你的工具列表，可直接调用：\n'
+        + '- mcp__local__chrome_click: fake tool mcp__local__chrome_click\n'
+        + '- mcp__local__chrome_navigate: fake tool mcp__local__chrome_navigate',
     )
 
     const withBrowser = [
@@ -228,7 +273,9 @@ test('A1/A2/A6/A4: only the caller sees a loaded group, loaders and others stay 
     const again = await invokeLoader(browserLoader, agentA)
     assert.equal(
       again,
-      '「browser」组已经加载，无需再次调用。当前可用工具（2 个）：mcp__local__chrome_click, mcp__local__chrome_navigate。',
+      '「browser」组已经加载，无需再次调用。当前可用工具（2 个）：\n'
+        + '- mcp__local__chrome_click: fake tool mcp__local__chrome_click\n'
+        + '- mcp__local__chrome_navigate: fake tool mcp__local__chrome_navigate',
     )
     assert.deepEqual(app.namesFor(agentA), withBrowser, 'repeat call is idempotent')
 
@@ -293,7 +340,8 @@ test('A3/A8: absent group tools load cleanly and appear later for the loaded Age
     assert.deepEqual(app.namesFor(otherAgent), initial, 'unloaded group stays hidden on other Agents')
     assert.equal(
       await invokeLoader(loader, loadedAgent),
-      '「late」组已经加载，无需再次调用。当前可用工具（1 个）：mcp__late__one。',
+      '「late」组已经加载，无需再次调用。当前可用工具（1 个）：\n'
+        + '- mcp__late__one: fake tool mcp__late__one',
     )
 
     const newAgent = app.createAgent('new-after-tool')
@@ -311,7 +359,8 @@ test('A3/A8: absent group tools load cleanly and appear later for the loaded Age
     assert.deepEqual(app.namesFor(loadedAgent), [...initial, 'mcp__late__two'].sort())
     assert.equal(
       await invokeLoader(loader, loadedAgent),
-      '「late」组已经加载，无需再次调用。当前可用工具（1 个）：mcp__late__two。',
+      '「late」组已经加载，无需再次调用。当前可用工具（1 个）：\n'
+        + '- mcp__late__two: fake tool mcp__late__two',
     )
     disposeTwo()
   } finally {
@@ -469,7 +518,8 @@ test('A1/A2/A8: wildcard groups see MCP tools mounted in an Agent preset scope',
     const reply = await invokeLoader(app.loaderFor('load_preset_tools', agentA), agentA)
     assert.equal(
       reply,
-      '已加载「preset」组（1 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__preset__one。',
+      '已加载「preset」组（1 个工具）。这些工具已加入你的工具列表，可直接调用：\n'
+        + '- mcp__preset__one: fake tool mcp__preset__one',
     )
     assert.deepEqual(app.namesFor(agentA), [...initial, 'mcp__preset__one'].sort())
     assert.deepEqual(app.namesFor(agentB), initial)
@@ -567,7 +617,11 @@ test('volatile config updates swap live groups and reset loaded state', async ()
       'mcp__local__chrome_navigate',
       'mcp__local__siyuan_search',
     ], 'the new generation resets loaded groups; removed groups stop hiding')
-    await invokeLoader(app.loaderFor('load_extra_tools', agent), agent)
+    assert.equal(
+      await invokeLoader(app.loaderFor('load_extra_tools', agent), agent),
+      '已加载「extra」组（1 个工具）。这些工具已加入你的工具列表，可直接调用：\n'
+        + '- mcp__extra__one: fake tool mcp__extra__one',
+    )
     assert.ok(app.namesFor(agent).includes('mcp__extra__one'))
 
     groups = []
@@ -726,7 +780,8 @@ test('A7: manager releases per-Agent state and restrictions on agent disposal an
   const loaded = manager.load(groups[0], a.agent)
   assert.equal(
     loaded,
-    '已加载「one」组（1 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__one__a。',
+    '已加载「one」组（1 个工具）。这些工具已加入你的工具列表，可直接调用：\n'
+      + '- mcp__one__a: （无描述）',
   )
   assert.equal(a.restrictions[0].disposed, true, 'old restriction is replaced')
   assert.equal(a.restrictions.length, 2)
@@ -746,4 +801,44 @@ test('A7: manager releases per-Agent state and restrictions on agent disposal an
     () => staleLoader.execute({}, { agent: b.agent, signal: new AbortController().signal }),
     /配置已更新，请重新调用当前 loader/,
   )
+})
+
+test('A3/A12: a registry read failure is reported separately from an empty group', () => {
+  const { groups } = parseConfig({
+    groups: [
+      {
+        name: 'one',
+        loader: 'load_one',
+        description: 'one',
+        tools: ['mcp__one__missing'],
+      },
+    ],
+  })
+  const agent = {
+    id: 'a',
+    ctx: {
+      tools: {
+        restrict() {
+          return () => {}
+        },
+      },
+    },
+  }
+  const manager = createGroupManager(
+    { tools: { getAll() { throw new Error('registry unavailable') } } },
+    groups,
+  )
+  manager.onCreated(agent)
+  const first = manager.load(groups[0], agent)
+  const again = manager.load(groups[0], agent)
+  assert.equal(
+    first,
+    '已加载「one」组，但暂时无法读取当前工具列表，无法确认组内可用工具；工具就绪后会自动加入你的工具列表，无需再次调用。',
+  )
+  assert.equal(
+    again,
+    '「one」组已经加载，但暂时无法读取当前工具列表，无法确认组内可用工具；工具就绪后会自动加入你的工具列表，无需再次调用。',
+  )
+  assert.equal(first.includes('mcp__one__missing'), false)
+  manager.shutdown()
 })
