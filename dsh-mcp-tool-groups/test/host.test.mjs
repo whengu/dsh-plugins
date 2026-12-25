@@ -166,7 +166,7 @@ test('default config provides browser and remote SiYuan note groups', async () =
 
     assert.equal(
       await invokeLoader(app.loaderFor('load_browser_tools', agent), agent),
-      '已加载「browser」组，从下一步起可用。',
+      '已加载「browser」组（2 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__local__chrome_click, mcp__local__chrome_navigate。',
     )
     assert.deepEqual(app.namesFor(agent), [
       ...initial,
@@ -177,7 +177,7 @@ test('default config provides browser and remote SiYuan note groups', async () =
 
     assert.equal(
       await invokeLoader(app.loaderFor('load_note_tools', agent), agent),
-      '已加载「note」组，从下一步起可用。',
+      '已加载「note」组（1 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__local__siyuan_search。',
     )
     assert.deepEqual(app.namesFor(agent), [
       ...initial,
@@ -212,7 +212,10 @@ test('A1/A2/A6/A4: only the caller sees a loaded group, loaders and others stay 
     const browserLoader = app.loaderFor('load_browser_tools', agentA)
     assert.equal(browserLoader.description, '加载浏览器操作工具')
     const reply = await invokeLoader(browserLoader, agentA)
-    assert.equal(reply, '已加载「browser」组，从下一步起可用。')
+    assert.equal(
+      reply,
+      '已加载「browser」组（2 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__local__chrome_click, mcp__local__chrome_navigate。',
+    )
 
     const withBrowser = [
       ...initial,
@@ -223,7 +226,10 @@ test('A1/A2/A6/A4: only the caller sees a loaded group, loaders and others stay 
     assert.deepEqual(app.namesFor(agentB), initial, 'other Agents keep the default mask')
 
     const again = await invokeLoader(browserLoader, agentA)
-    assert.equal(again, '「browser」组已经加载，无需重复调用。')
+    assert.equal(
+      again,
+      '「browser」组已经加载，无需再次调用。当前可用工具（2 个）：mcp__local__chrome_click, mcp__local__chrome_navigate。',
+    )
     assert.deepEqual(app.namesFor(agentA), withBrowser, 'repeat call is idempotent')
 
     // The note loader still exists for B; loading it must not reveal browser
@@ -285,6 +291,10 @@ test('A3/A8: absent group tools load cleanly and appear later for the loaded Age
     const disposeLate = app.registerTool('mcp__late__one')
     assert.deepEqual(app.namesFor(loadedAgent), [...initial, 'mcp__late__one'].sort())
     assert.deepEqual(app.namesFor(otherAgent), initial, 'unloaded group stays hidden on other Agents')
+    assert.equal(
+      await invokeLoader(loader, loadedAgent),
+      '「late」组已经加载，无需再次调用。当前可用工具（1 个）：mcp__late__one。',
+    )
 
     const newAgent = app.createAgent('new-after-tool')
     assert.deepEqual(app.namesFor(newAgent), initial, 'new Agents start with the group hidden')
@@ -292,9 +302,17 @@ test('A3/A8: absent group tools load cleanly and appear later for the loaded Age
     // MCP reconnect: tool removed, then re-registered (possibly with a new name).
     disposeLate()
     assert.deepEqual(app.namesFor(otherAgent), initial)
+    assert.equal(
+      await invokeLoader(loader, loadedAgent),
+      '「late」组已经加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。',
+    )
     const disposeTwo = app.registerTool('mcp__late__two')
     assert.deepEqual(app.namesFor(otherAgent), initial, 'tools/change refreshes the mask')
     assert.deepEqual(app.namesFor(loadedAgent), [...initial, 'mcp__late__two'].sort())
+    assert.equal(
+      await invokeLoader(loader, loadedAgent),
+      '「late」组已经加载，无需再次调用。当前可用工具（1 个）：mcp__late__two。',
+    )
     disposeTwo()
   } finally {
     await app.dispose()
@@ -449,7 +467,10 @@ test('A1/A2/A8: wildcard groups see MCP tools mounted in an Agent preset scope',
     assert.deepEqual(app.namesFor(agentB), initial)
 
     const reply = await invokeLoader(app.loaderFor('load_preset_tools', agentA), agentA)
-    assert.equal(reply, '已加载「preset」组，从下一步起可用。')
+    assert.equal(
+      reply,
+      '已加载「preset」组（1 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__preset__one。',
+    )
     assert.deepEqual(app.namesFor(agentA), [...initial, 'mcp__preset__one'].sort())
     assert.deepEqual(app.namesFor(agentB), initial)
 
@@ -703,7 +724,10 @@ test('A7: manager releases per-Agent state and restrictions on agent disposal an
   assert.equal(manager.size, 1)
 
   const loaded = manager.load(groups[0], a.agent)
-  assert.equal(loaded, '已加载「one」组，从下一步起可用。')
+  assert.equal(
+    loaded,
+    '已加载「one」组（1 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：mcp__one__a。',
+  )
   assert.equal(a.restrictions[0].disposed, true, 'old restriction is replaced')
   assert.equal(a.restrictions.length, 2)
   assert.deepEqual(a.restrictions[1].filter.deny, ['mcp__two__b'])

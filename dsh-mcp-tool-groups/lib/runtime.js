@@ -200,9 +200,11 @@ export function createGroupManager(ctx, groups) {
     return state
   }
 
-  /** Whether this group has any tool visible to the given Agent right now. */
-  function hasGroupTools(group, agent) {
-    return agentToolNames(ctx, agent).some((toolName) => groupMatches(group, toolName))
+  /** Names of this group's tools visible to the given Agent right now. */
+  function currentGroupTools(group, agent) {
+    return agentToolNames(ctx, agent)
+      .filter((toolName) => groupMatches(group, toolName))
+      .sort()
   }
 
   /**
@@ -226,10 +228,11 @@ export function createGroupManager(ctx, groups) {
     }
 
     if (state.loaded.has(group.name)) {
-      if (!hasGroupTools(group, agent)) {
+      const tools = currentGroupTools(group, agent)
+      if (tools.length === 0) {
         return `「${group.name}」组已经加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。`
       }
-      return `「${group.name}」组已经加载，无需重复调用。`
+      return `「${group.name}」组已经加载，无需再次调用。当前可用工具（${tools.length} 个）：${tools.join(', ')}。`
     }
 
     state.loaded.add(group.name)
@@ -247,10 +250,11 @@ export function createGroupManager(ctx, groups) {
       throw new Error(`${group.loader}: 无法切换到该组的工具列表：${error instanceof Error ? error.message : String(error)}`)
     }
 
-    if (!hasGroupTools(group, agent)) {
+    const tools = currentGroupTools(group, agent)
+    if (tools.length === 0) {
       return `「${group.name}」组已标记为加载，但当前没有可用的组内工具；工具出现后会自动加入你的工具列表，无需再次调用。`
     }
-    return `已加载「${group.name}」组，从下一步起可用。`
+    return `已加载「${group.name}」组（${tools.length} 个工具），它们已加入你的工具列表，接下来可直接调用，无需再确认或重复调用本工具：${tools.join(', ')}。`
   }
 
   /**
